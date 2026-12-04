@@ -1339,6 +1339,44 @@ test("search suggestions stay plain strings and skip an empty query", async () =
   assert.equal(calls, 1);
 });
 
+// 相似歌曲匿名可用；接口固定回 5 首，详情再补一次权限标记。
+test("similar returns guest-visible tracks from the fixed five-song endpoint", async () => {
+  const picture = "http://p1.music.126.net/similar.jpg";
+  const seed = { ...song(9), al: { id: 6, name: "Album", picUrl: picture }, ar: [{ id: 5, name: "Artist", img1v1Url: picture }] };
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("simiSong")) {
+      // 不带 limit/offset：服务端都会忽略，只有种子 ID 生效。
+      const query = new URL(url).searchParams;
+      assert.equal(query.get("songid"), "347230");
+      assert.equal(query.get("limit"), null);
+      assert.equal(query.get("offset"), null);
+      return response({ code: 200, songs: [seed] });
+    }
+    assert.equal(decode(init.body).path, "/api/v3/song/detail");
+    return response({ code: 200, songs: [seed], privileges: [{ id: 9, st: 0, pl: 320000 }] });
+  });
+  const tracks = await plugin.similar({ id: "347230" });
+  assert.deepEqual(tracks.map(track => track.id), ["9"]);
+  assert.equal(tracks[0].unavailable, false);
+  assert.equal(new URL(tracks[0].album.imageUrl).searchParams.get("param"), "{size}y{size}");
+});
+
+// 没有相似结果时返回空数组，不再请求歌曲详情；无效 ID 与上游错误照常抛出。
+test("similar handles empty results and keeps validation and upstream errors", async () => {
+  let detailCalls = 0;
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("simiSong")) return response({ code: 200, songs: [] });
+    detailCalls++;
+    return response({ code: 200, songs: [], privileges: [] });
+  });
+  assert.deepEqual(await plugin.similar({ id: "347230" }), []);
+  assert.equal(detailCalls, 0);
+  await assert.rejects(plugin.similar({ id: "program:7:8" }), /无效的网易云音乐 ID/);
+
+  const { plugin: failing } = await setup(async () => response({ code: 500 }));
+  await assert.rejects(failing.similar({ id: "347230" }), /接口返回错误（500）/);
+});
+
 test("recent playback uses the weekly record list without a page wrapper", async () => {
   const { plugin } = await setup(async (url) => {
     if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });

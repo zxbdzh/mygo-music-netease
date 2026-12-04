@@ -438,6 +438,15 @@ export async function suggest({ query }) {
   return Array.isArray(matches) ? matches.map((item) => item?.keyword).filter(Boolean) : [];
 }
 
+// 相似歌曲沿用网页版旧接口：匿名可用，服务端固定只回 5 首，limit/offset
+// 都不生效，所以不按页实现。再走一次 songDetails，让权限标记与播放一致。
+export async function similar({ id }) {
+  const data = await request("/api/v1/discovery/simiSong", { songid: idOf(id) });
+  const songs = data.songs || [];
+  if (!songs.length) return [];
+  return (await songDetails(songs.map((song) => song.id), songs)).map(toTrack);
+}
+
 async function discoveryPlaylists() {
   const data = await request("/api/personalized/playlist", { limit: 24 });
   const playlists = (data.result || []).map(toPlaylist);
