@@ -477,6 +477,9 @@ const HOMEPAGE_BLOCKS = {
   HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG: "新歌新碟",
   HOMEPAGE_MUSIC_CALENDAR: "音乐日历",
 };
+// 每日推荐在本地留档，历史日推不必依赖官方黑胶回看。
+const DAILY_HISTORY_KEY = "dailyHistory";
+const DAILY_HISTORY_LIMIT = 120;
 // 导入任务的终态；非终态继续提示等待，不把它当成失败。
 const IMPORT_FINISHED = new Set(["COMPLETE", "FAILED", "PLAYLIST_DELETE", "PLAYLIST_FULL_SOME_SUCCESS", "PLAYLIST_FULL_NONE_SUCCESS", "RECOGNIZE_NO_SONGS"]);
 const IMPORT_MESSAGES = {
@@ -675,18 +678,64 @@ function historyDates(data) {
     .filter(Boolean);
 }
 
+// 本地日期键按本机时区算，跨天以本地零点为界。
+function localDateKey(date = new Date()) {
+  const pad = value => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function localDailyHistory() {
+  const stored = host.storage.get(DAILY_HISTORY_KEY);
+  return Array.isArray(stored?.days) ? stored.days : [];
+}
+
+// 只留展示需要的字段，120 天约几百 KB，不把完整接口响应写进本地存储。
+function dailySnapshot(track) {
+  return {
+    id: track.id, name: track.name, artists: track.artists, album: track.album,
+    duration: track.duration, url: track.url, unavailable: track.unavailable,
+  };
+}
+
+function rememberDaily(tracks) {
+  if (!tracks.length) return;
+  const date = localDateKey();
+  // 同一天再次打开时用最新结果替换，避免重复记录。
+  const days = localDailyHistory().filter(day => day.date !== date);
+  days.unshift({ date, tracks: tracks.map(dailySnapshot) });
+  host.storage.set(DAILY_HISTORY_KEY, { version: 1, days: days.slice(0, DAILY_HISTORY_LIMIT) });
+}
+
+// 登录后在发现页自动留档；未登录或接口失败都静默跳过，不影响页面。
+async function recordDaily() {
+  const activeSession = currentSession();
+  if (!activeSession.cookies?.MUSIC_U) return;
+  const data = await request("/api/v3/discovery/recommend/songs", {}, { session: activeSession, keepSession: true });
+  const songs = data.data?.dailySongs || [];
+  if (!songs.length) return;
+  rememberDaily((await songDetails(songs.map(song => song.id), songs)).map(toTrack));
+}
+
 async function dailyHistoryPage() {
-  const dates = historyDates(await request("/api/discovery/recommend/songs/history/recent"));
-  // 未开通黑胶或近期没有记录时网易云返回空日期，这不是错误。
-  if (!dates.length) return { title: "历史日推", sections: [{ empty: "暂无可回看的历史日推（网易云需要黑胶 VIP）" }] };
+  const local = localDailyHistory();
+  const dates = new Set(local.map(day => day.date));
+  // 官方回看需要黑胶：可用就补充日期，不可用只用本地记录。
+  try {
+    for (const date of historyDates(await request("/api/discovery/recommend/songs/history/recent"))) dates.add(date);
+  } catch {}
+  const all = [...dates].sort().reverse();
+  if (!all.length) return { title: "历史日推", sections: [{ empty: "还没有本地记录，打开每日推荐后会自动保存" }] };
   return {
     title: "历史日推",
-    subtitle: "选择日期，回看当天的每日推荐",
-    sections: [{ links: dates.map(date => ({ title: date, page: `daily-history:${date}` })) }],
+    subtitle: local.length ? `本地已记录 ${local.length} 天` : "选择日期，回看当天的每日推荐",
+    sections: [{ links: all.map(date => ({ title: date, page: `daily-history:${date}` })) }],
   };
 }
 
 async function dailyHistoryDetailPage(date) {
+  // 本地有记录就直接展示，离线也能回看。
+  const local = localDailyHistory().find(day => day.date === date);
+  if (local) return { title: `历史日推 · ${date}`, sections: [{ tracks: local.tracks, empty: "这一天没有记录到歌曲" }] };
   const data = await request("/api/discovery/recommend/songs/history/detail", { date });
   const songs = data.data?.songs || data.songs || [];
   if (!Array.isArray(songs)) throw new Error("网易云未返回历史日推歌曲");
@@ -880,6 +929,8 @@ async function discoverySection() {
 
 export async function home() {
   const recommendations = await discoverySection();
+  // 登录后打开发现页即留档每日推荐；失败不影响首页。
+  await recordDaily().catch(() => {});
   return {
     title: "发现音乐", subtitle: "网易云音乐 · 发现喜欢的音乐",
     sections: [
@@ -960,7 +1011,10 @@ export async function browse({ page }) {
     await requireAccount();
     const data = await request("/api/v3/discovery/recommend/songs");
     const songs = data.data?.dailySongs || [];
-    return { title: "每日推荐", sections: [{ tracks: (await songDetails(songs.map(song => song.id), songs)).map(toTrack) }] };
+    const tracks = (await songDetails(songs.map(song => song.id), songs)).map(toTrack);
+    // 打开每日推荐就留档，历史日推不再依赖官方黑胶。
+    rememberDaily(tracks);
+    return { title: "每日推荐", sections: [{ tracks }] };
   }
   if (page === "recommendations") {
     await requireAccount();

@@ -1653,11 +1653,31 @@ test("daily history lists dates and opens one day", async () => {
   assert.deepEqual(day.sections[0].tracks.map(track => track.id), ["1"]);
 });
 
-// 没有黑胶或近期无记录时返回空日期，页面提示原因而不是报错。
+// 没有黑胶或近期无记录时提示本地留档，而不是报错。
 test("daily history explains an empty date list", async () => {
   const { plugin } = await setup(async () => response({ code: 200, data: { dates: [] } }));
   const page = await plugin.browse({ page: "daily-history" });
-  assert.match(page.sections[0].empty, /黑胶/);
+  assert.match(page.sections[0].empty, /本地记录/);
+});
+
+// 每日推荐打开即写入本地，历史页和详情离线可读。
+test("daily recommendation is kept locally for history", async () => {
+  const { plugin, storage } = await setup(async (url, init) => {
+    if (url.includes("account")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("discovery/recommend/songs")) return response({ code: 200, data: { dailySongs: [song(1)] } });
+    const { path } = decode(init.body);
+    assert.equal(path, "/api/v3/song/detail");
+    return response({ code: 200, songs: [song(1)], privileges: [] });
+  }, { cookies: { MUSIC_U: "synthetic-session" }, profile: null });
+  const daily = await plugin.browse({ page: "daily" });
+  assert.deepEqual(daily.sections[0].tracks.map(track => track.id), ["1"]);
+  const stored = storage.get("dailyHistory");
+  assert.equal(stored.days.length, 1);
+  const date = stored.days[0].date;
+  const history = await plugin.browse({ page: "daily-history" });
+  assert.deepEqual(history.sections[0].links.map(link => link.title), [date]);
+  const day = await plugin.browse({ page: "daily-history:" + date });
+  assert.deepEqual(day.sections[0].tracks.map(track => track.id), ["1"]);
 });
 
 // 歌手分类保留地区和类型筛选，并用接口的 more 推进偏移。
