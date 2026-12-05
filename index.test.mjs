@@ -1936,6 +1936,11 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
   for (const title of ["总收听", "今日收听", "本周分布", "本月分布", "本月排行", "年度足迹"]) {
     assert.ok(titles.includes(title), `missing ${title}`);
   }
+  // 宿主按 kind 排报告布局；标题改文案时这些标识必须保持稳定。
+  const kinds = page.sections.map(section => section.kind);
+  for (const kind of ["listen.total", "listen.today", "listen.week", "listen.month", "listen.rank", "listen.years", "listen.recap"]) {
+    assert.ok(kinds.includes(kind), `missing ${kind}`);
+  }
   const total = page.sections.find(section => section.title === "总收听");
   assert.equal(total.stats[0].value, "1 小时");
   assert.equal(page.sections.find(section => section.title === "今日收听").tracks[0].id, "9");
@@ -1946,7 +1951,7 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
   const report = page.sections.find(section => section.title.startsWith("最近报告"));
   assert.ok(report, "the latest non-empty weekly report is shown");
   assert.ok(report.stats.some(stat => stat.label === "本周共听" && stat.value === "30 分钟"));
-  assert.ok(report.stats.some(stat => stat.label === "最多收听" && stat.value === "Song 10"));
+  assert.ok(report.stats.some(stat => stat.label === "最多收听" && stat.value === "Song 10" && stat.kind === "song"));
   assert.ok(report.bars.some(bar => bar.label === "下午" && bar.value === 20));
 });
 

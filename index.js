@@ -1092,6 +1092,8 @@ async function listenPage() {
 
   const sections = [{
     title: "总收听",
+    // 宿主按 kind 识别报告区块，不依赖中文标题；标题可随文案调整。
+    kind: "listen.total",
     stats: [
       { label: "累计", value: listenDuration(totalDuration) },
       { label: "今天", value: listenDuration(todaySeconds * 1000) },
@@ -1099,13 +1101,14 @@ async function listenPage() {
       { label: "本月", value: listenDuration((Number(monthBlock?.playDuration) || 0) * 1000), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
     ],
   }];
-  if (todayTracks.length) sections.push({ title: "今日收听", tracks: todayTracks });
-  if (weekDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本周分布", bars: listenBars(weekDays) });
-  if (monthDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本月分布", bars: listenBars(monthDays, listenMonthLabel) });
-  if (rankTracks.length) sections.push({ title: "本月排行", tracks: rankTracks });
+  if (todayTracks.length) sections.push({ title: "今日收听", kind: "listen.today", tracks: todayTracks });
+  if (weekDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本周分布", kind: "listen.week", bars: listenBars(weekDays) });
+  if (monthDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本月分布", kind: "listen.month", bars: listenBars(monthDays, listenMonthLabel) });
+  if (rankTracks.length) sections.push({ title: "本月排行", kind: "listen.rank", tracks: rankTracks });
   if (years.length) {
     sections.push({
       title: "年度足迹",
+      kind: "listen.years",
       bars: years.map(item => ({
         label: String(item.year || ""), value: Number(item.playNum) || 0,
         text: `${Number(item.playNum) || 0} 次 · ${listenDuration(item.playDuration)}`,
@@ -1124,13 +1127,13 @@ async function listenPage() {
     const topSong = report.topSongBlock?.sections?.[0];
     if (topSong?.songName) {
       stats.push({
-        label: topSong.field || "最爱歌曲", value: topSong.songName,
+        label: topSong.field || "最爱歌曲", value: topSong.songName, kind: "song",
         hint: (topSong.artists || []).map(artist => artist.artistName).filter(Boolean).join(" / "),
       });
     }
     const topArtist = report.topArtistBlock?.sections?.[0];
-    if (topArtist?.artistName) stats.push({ label: topArtist.field || "最爱歌手", value: topArtist.artistName });
-    if (report.topStyleBlock?.genreName) stats.push({ label: "最爱风格", value: report.topStyleBlock.genreName });
+    if (topArtist?.artistName) stats.push({ label: topArtist.field || "最爱歌手", value: topArtist.artistName, kind: "artist" });
+    if (report.topStyleBlock?.genreName) stats.push({ label: "最爱风格", value: report.topStyleBlock.genreName, kind: "style" });
     // 时段分布的 duration 以分钟计。
     const periodBars = (report.listenTimeBlock?.circleTimePeriodDurations || []).map(item => ({
       label: LISTEN_PERIOD_NAMES[item.period] || item.period,
@@ -1140,6 +1143,7 @@ async function listenPage() {
     const from = listenDate(report.startTime), to = listenDate(report.endTime);
     sections.push({
       title: from && to ? `最近报告 · ${from}–${to}` : "最近报告",
+      kind: "listen.recap",
       stats: stats.length ? stats : undefined,
       bars: periodBars.length ? periodBars : undefined,
       empty: "这周还没有生成报告",
