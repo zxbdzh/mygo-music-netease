@@ -464,8 +464,11 @@ function titleBase(value) {
 }
 
 export async function alternatives({ id }) {
-  const [song] = await songDetails([id], [], { keepSession: true });
-  if (!song) return [];
+  // 播客节目不是歌曲 ID，没有可替换的版本。
+  if (!/^\d+$/.test(String(id ?? ""))) return [];
+  const [song] = await songDetails([String(id)], [], { keepSession: true });
+  // 详情缺失时 songDetails 会回占位对象，不能拿占位名去搜索。
+  if (!song?.name || song.name === "歌曲暂不可用") return [];
   const data = await request("/api/cloudsearch/pc", {
     s: song.name, type: 1, limit: PAGE_SIZE, offset: 0, total: "true",
   });
@@ -905,9 +908,9 @@ async function difmPage() {
   await requireAccount();
   const [data, subscribed] = await Promise.all([
     request("/api/dj/difm/all/style/channel", { sources: "[0]" }),
-    request("/api/dj/difm/subscribe/channels/get", {}, { keepSession: true }).catch(() => null),
+    difmSubscribed(),
   ]);
-  const favorites = (subscribed?.data?.list || []).map(channel => ({
+  const favorites = (subscribed || []).map(channel => ({
     title: channel.chineseName || channel.name || "频道",
     page: `difm:${channel.id}`,
     imageUrl: artworkURL(channel.cover),
@@ -939,6 +942,8 @@ function rememberDifmTracks(tracks, channelId) {
   }
   const ids = Object.keys(stored);
   for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete stored[id];
+  // 内存映射也设上限，长时间浏览不会无限增长。
+  while (difmTrackChannels.size > 500) difmTrackChannels.delete(difmTrackChannels.keys().next().value);
   host.storage.set(DIFM_TRACKS_KEY, stored);
 }
 
@@ -954,7 +959,7 @@ async function difmChannelPage(channelId) {
   // 这个接口一次只给 5 首，同一频道重复请求返回同一批，没有翻页。
   const [data, subscribed] = await Promise.all([
     request("/api/dj/difm/playing/tracks/list", { limit: 5, source: 0, channelId }),
-    request("/api/dj/difm/subscribe/channels/get", {}, { keepSession: true }).catch(() => null),
+    difmSubscribed(),
   ]);
   const list = data.data?.list || [];
   rememberDifmTracks(list, channelId);
@@ -964,14 +969,26 @@ async function difmChannelPage(channelId) {
     album: { id: "", name: "", imageUrl: artworkURL(item.cover) },
     duration: (item.duration || 0) * 1000, url: `${SITE}/song?id=${item.id}`, unavailable: false,
   }));
-  const saved = (subscribed?.data?.list || []).some(channel => String(channel.id) === String(channelId));
+  const saved = subscribed ? subscribed.some(channel => String(channel.id) === String(channelId)) : null;
   return {
     title: "DIFM 电台",
     sections: [
       { tracks, empty: "这个频道暂时没有可播放的曲目" },
-      { links: [{ title: saved ? "取消收藏频道" : "收藏频道", page: `difm-fav:${channelId}:${saved ? "off" : "on"}` }] },
+      // 收藏状态查询失败时（非登录问题）不给按钮，避免显示反了。
+      ...(saved === null ? [] : [{ links: [{ title: saved ? "取消收藏频道" : "收藏频道", page: `difm-fav:${channelId}:${saved ? "off" : "on"}` }] }]),
     ],
   };
+}
+
+// 收藏列表失败时返回 null 表示状态未知；登录失效仍要抛给宿主。
+async function difmSubscribed() {
+  try {
+    const data = await request("/api/dj/difm/subscribe/channels/get", {}, { keepSession: true });
+    return data.data?.list || [];
+  } catch (error) {
+    if (error.code === "signIn") throw error;
+    return null;
+  }
 }
 
 async function difmFavorite(channelId, action) {
@@ -2114,9 +2131,6 @@ async function externalStream(id, quality) {
 export async function stream({ id, quality = "high" }) {
   id = trackIdentity(id).audio;
   if (!id) throw fail("unavailable", "该播客节目没有可播放的音频");
-  // DIFM 曲目不在歌曲版权库里，直链要按频道重新取。
-  const difmChannel = difmChannelOf(id);
-  if (difmChannel) return difmStream(id, difmChannel);
   quality = cappedQuality(quality);
   const external = await externalStream(id, quality);
   if (external) return external;
@@ -2129,6 +2143,12 @@ export async function stream({ id, quality = "high" }) {
     // Every waiter must recheck after resuming, including shared requests.
     if (generation !== epoch) throw new Error("账号状态已改变，请重试");
     return result;
+  } catch (error) {
+    // DIFM 曲目不在歌曲版权库里。先走普通取流，失败后才用频道直链，
+    // 避免 DIFM 的数字 ID 与普通歌曲撞号时播错。
+    const difmChannel = difmChannelOf(id);
+    if (!difmChannel) throw error;
+    return difmStream(id, difmChannel);
   }
   finally { if (pendingStreams.get(key) === pending) pendingStreams.delete(key); }
 }

@@ -1795,6 +1795,16 @@ test("alternatives search the same title and drop the original", async () => {
   assert.deepEqual(tracks.map(track => track.id), ["2"]);
 });
 
+// 详情缺失或不是歌曲 ID 时，其他版本不发搜索请求。
+test("alternatives skip non-song ids and missing details", async () => {
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("cloudsearch")) throw new Error("should not search");
+    return response({ code: 200, songs: [], privileges: [] });
+  });
+  assert.deepEqual(await plugin.alternatives({ id: "program:9:123" }), []);
+  assert.deepEqual(await plugin.alternatives({ id: "1" }), []);
+});
+
 // 风格设置页按分类列出风格，点一个即保存该分类的选择。
 test("daily style settings save one tag per category", async () => {
   const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
@@ -1815,6 +1825,40 @@ test("daily style settings save one tag per category", async () => {
   assert.deepEqual(page.sections[0].filters.map(link => link.active), [false, true]);
   await plugin.browse({ page: "style-daily-set:5000:50001" });
   assert.deepEqual(saved, { tagIds: [50001], categoryId: 5000 });
+});
+
+// 收藏列表读取失败时不能把频道当成未收藏，只隐藏收藏按钮。
+test("DIFM hides the favorite link when subscription state is unknown", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("difm/subscribe/channels/get")) return response({ code: 500 });
+    if (url.includes("difm/playing/tracks/list")) return response({ code: 200, data: { list: [] } });
+    throw new Error(`unexpected URL: ${url}`);
+  }, session);
+  const page = await plugin.browse({ page: "difm:10505" });
+  assert.equal(page.sections.length, 1);
+  assert.equal(page.sections[0].empty, "这个频道暂时没有可播放的曲目");
+});
+
+// 普通歌曲与 DIFM 曲目撞号时，普通取流优先，不被频道直链抢走。
+test("DIFM ids fall back only after normal streaming fails", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("difm/subscribe/channels/get")) return response({ code: 200, data: { total: 0, list: [] } });
+    if (url.includes("difm/playing/tracks/list")) return response({ code: 200, data: { list: [{
+      id: 246894728, name: "Britannia", artist: "A", duration: 401, channelId: 10505,
+      audio: "http://m7.music.126.net/britannia.mp3?sign=1",
+    }] } });
+    if (url.includes("player/url")) return response({ code: 200, data: [{
+      id: 246894728, url: "http://m7.music.126.net/song.mp3", type: "mp3", code: 200, br: 320000,
+    }] });
+    throw new Error(`unexpected URL: ${url}`);
+  }, session);
+  await plugin.browse({ page: "difm:10505" });
+  const audio = await plugin.stream({ id: "246894728", quality: "high" });
+  assert.match(audio.url, /song\.mp3/);
 });
 
 // DIFM 频道列表点进频道后，曲目取流用的是频道重新下发的带签名直链。
