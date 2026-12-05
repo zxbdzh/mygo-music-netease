@@ -146,6 +146,8 @@
 
 ### P1 · 值得接入（需要入口或交互设计，2–5 天）
 
+> 2026-12-05 批次 6 已在 0.6.0 落地：每日风格推荐（eapi `/api/homepage/category/daily/song/list`，30 首并按已设置的风格显示副标题）、私人 DJ（eapi `/api/aidj/content/rcmd/info`，只取歌曲资源，主持语音跳过）、DIFM 频道（`/api/dj/difm/all/style/channel` 与 `/api/dj/difm/playing/tracks/list`），DIFM 曲目取流时按频道重新拿带签名直链。音乐日历实测只返回演出（CONCERT）事件、与日期无关，暂不接入；收藏/取消收藏频道属于写操作，未做。
+
 > 2026-12-05 批次 5 已在 0.5.6 落地：历史日推改为本地留档。登录后打开「发现音乐」或「每日推荐」会把当天推荐写入插件存储（`dailyHistory`，最多 120 天），历史页合并本地日期与官方日期，详情优先读本地，没有黑胶也能回看；官方接口失败静默跳过。
 
 > 2026-12-05 批次 4 已在 0.5.5 落地：首页发现 block（`/api/homepage/block/page`），把可渲染的歌单、歌曲、专辑、歌手拆成 section 并跨区块去重合并；播客、视频、话题、外部小程序类型跳过。音乐日历先以 block 内的专辑/歌手形式出现，独立日历页（`/api/mcalendar/detail`）仍需登录态。

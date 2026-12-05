@@ -818,6 +818,98 @@ async function stylePage(tagId) {
   return { title: info.name || "曲风", description: info.desc || "", sections };
 }
 
+// 每日风格推荐和私人 DJ 走客户端 eapi，必须登录。
+async function styleDailyPage() {
+  await requireAccount();
+  const data = await eapi("/api/homepage/category/daily/song/list", {}, { keepSession: true });
+  const songs = data.data?.dailySongs || [];
+  const tags = data.data?.tags?.tagVOList || [];
+  // 列表里的歌没有 privilege，统一查一次详情再映射。
+  const tracks = (await songDetails(songs.map(item => item.id), songs)).map(toTrack);
+  return {
+    title: "每日风格推荐",
+    subtitle: tags.length ? `按你设置的风格：${tags.map(tag => tag.tagName).join("、")}` : "",
+    sections: [{ tracks, empty: "今天还没有风格推荐" }],
+  };
+}
+
+async function privateDjPage() {
+  await requireAccount();
+  const data = await eapi("/api/aidj/content/rcmd/info", {
+    extInfo: JSON.stringify({ noAidjToAidj: false, lastRequestTimestamp: Date.now(), listenedTs: false }),
+  }, { keepSession: true });
+  // 资源混有主持语音（type=audio），宿主只能按歌曲取流，语音条目跳过。
+  const songs = (data.data?.aiDjResources || []).filter(item => item.type === "song" && item.value?.songData);
+  return {
+    title: "私人 DJ",
+    subtitle: data.data?.tagName || "",
+    sections: [{ tracks: songs.map(item => toTrack(item.value.songData)), empty: "暂时没有 DJ 推荐" }],
+  };
+}
+
+async function difmPage() {
+  await requireAccount();
+  const data = await request("/api/dj/difm/all/style/channel", { sources: "[0]" });
+  const sections = (data.data?.list || []).map(category => ({
+    title: category.chineseName || category.name || "DIFM 电台",
+    links: (category.channels || []).map(channel => ({
+      title: channel.chineseName || channel.name,
+      page: `difm:${channel.id}`,
+      imageUrl: artworkURL(channel.cover),
+    })),
+  })).filter(section => section.links.length);
+  if (!sections.length) sections.push({ empty: "暂时没有 DIFM 频道" });
+  return { title: "DIFM 电台", subtitle: "按风格持续播放", sections };
+}
+
+// DIFM 的音频是列表里单独给的直链，不是歌曲版权库里能取流的地址；
+// 记下曲目属于哪个频道，取流时按频道重新拿一次带签名的地址。
+const difmTrackChannels = new Map();
+const DIFM_TRACKS_KEY = "difmTracks";
+
+function rememberDifmTracks(tracks, channelId) {
+  const stored = host.storage.get(DIFM_TRACKS_KEY) || {};
+  for (const item of tracks) {
+    const id = String(item.id);
+    difmTrackChannels.set(id, String(channelId));
+    stored[id] = String(channelId);
+  }
+  const ids = Object.keys(stored);
+  for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete stored[id];
+  host.storage.set(DIFM_TRACKS_KEY, stored);
+}
+
+function difmChannelOf(id) {
+  if (difmTrackChannels.has(id)) return difmTrackChannels.get(id);
+  const stored = host.storage.get(DIFM_TRACKS_KEY) || {};
+  return stored[id] ? String(stored[id]) : "";
+}
+
+async function difmChannelPage(channelId) {
+  if (!/^\d+$/.test(channelId)) throw fail("unsupported", "没有这个页面");
+  await requireAccount();
+  // 这个接口一次只给 5 首，同一频道重复请求返回同一批，没有翻页。
+  const data = await request("/api/dj/difm/playing/tracks/list", { limit: 5, source: 0, channelId });
+  const list = data.data?.list || [];
+  rememberDifmTracks(list, channelId);
+  const tracks = list.map(item => ({
+    id: String(item.id), name: item.name || "",
+    artists: item.artist ? [{ id: "", name: item.artist }] : [],
+    album: { id: "", name: "", imageUrl: artworkURL(item.cover) },
+    duration: (item.duration || 0) * 1000, url: `${SITE}/song?id=${item.id}`, unavailable: false,
+  }));
+  return { title: "DIFM 电台", sections: [{ tracks, empty: "这个频道暂时没有可播放的曲目" }] };
+}
+
+async function difmStream(id, channelId) {
+  const data = await request("/api/dj/difm/playing/tracks/list", { limit: 5, source: 0, channelId }, { keepSession: true });
+  const item = (data.data?.list || []).find(track => String(track.id) === id);
+  const url = secureURL(item?.audio);
+  if (!url) throw fail("unavailable", "这个频道的音频暂时不可用");
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)*music\.126\.net\//i.test(url)) throw fail("unavailable", "网易云返回了不支持的音频地址");
+  return { url, type: "mp3", quality: "standard", bitRate: 128000 };
+}
+
 // 首页发现 block 把歌单、歌曲、专辑和歌手混在多个区块里，
 // 这里按宿主能渲染的类型拆成 section，并全局去重。
 async function homepageBlocksPage() {
@@ -949,6 +1041,7 @@ export async function home() {
       { title: "为你推荐", links: [
         { title: "每日推荐", subtitle: "每天更新，为你推荐好音乐", page: "daily", imageUrl: discoveryCover(0) },
         { title: "私人雷达", subtitle: "发现属于你的音乐", page: "radar", imageUrl: discoveryCover(1) },
+        { title: "私人 DJ", subtitle: "按你的口味连续推荐", page: "aidj" },
         { title: "个性化歌单", subtitle: "网易云为你推荐的歌单", page: "recommendations", imageUrl: discoveryCover(2) },
         { title: "推荐新音乐", subtitle: "新歌抢先听", page: "newsongs" },
         { title: "关注新歌", subtitle: "你关注的歌手有新作品", page: "newreleases" },
@@ -963,6 +1056,8 @@ export async function home() {
       { title: "更多", links: [
         { title: "歌手分类", subtitle: "按地区和类型找歌手", page: "artists:-1:-1:0" },
         { title: "曲风浏览", subtitle: "按曲风找歌、专辑和歌单", page: "styles" },
+        { title: "每日风格推荐", subtitle: "按你设置的风格推荐", page: "style-daily" },
+        { title: "DIFM 电台", subtitle: "按风格频道持续播放", page: "difm" },
         { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },
         { title: "历史日推", subtitle: "回看往期每日推荐", page: "daily-history" },
       ] },
@@ -1063,6 +1158,10 @@ export async function browse({ page }) {
   if (page.startsWith("topsongs:")) return topSongsPage(page.split(":")[1] || "0");
   if (page === "styles") return stylesPage();
   if (page.startsWith("style:")) return stylePage(page.slice("style:".length));
+  if (page === "style-daily") return styleDailyPage();
+  if (page === "aidj") return privateDjPage();
+  if (page === "difm") return difmPage();
+  if (page.startsWith("difm:")) return difmChannelPage(page.slice("difm:".length));
   if (page.startsWith("import:input:")) return importPage(page, queryValue(page.slice("import:input:".length)));
   if (page === "import" || page.startsWith("import:")) return importPage(page);
   if (page.startsWith("imported:")) {
@@ -1915,6 +2014,9 @@ async function externalStream(id, quality) {
 export async function stream({ id, quality = "high" }) {
   id = trackIdentity(id).audio;
   if (!id) throw fail("unavailable", "该播客节目没有可播放的音频");
+  // DIFM 曲目不在歌曲版权库里，直链要按频道重新取。
+  const difmChannel = difmChannelOf(id);
+  if (difmChannel) return difmStream(id, difmChannel);
   quality = cappedQuality(quality);
   const external = await externalStream(id, quality);
   if (external) return external;

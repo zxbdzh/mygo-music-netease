@@ -1752,6 +1752,58 @@ test("style browsing lists tags and opens a style", async () => {
   assert.equal(style.sections[0].tracks[0].id, "1");
 });
 
+// 每日风格推荐和私人 DJ 走登录态 eapi，只把歌曲资源映射成曲目。
+test("daily style and private DJ pages use the signed-in account", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("homepage/category/daily/song/list")) return response({ code: 200, data: {
+      tags: { tagVOList: [{ tagName: "学习" }] }, dailySongs: [{ id: 7 }],
+    } });
+    if (url.includes("aidj/content/rcmd/info")) return response({ code: 200, data: {
+      tagName: "午后", aiDjResources: [
+        { type: "song", value: { songData: song(9) } },
+        { type: "audio", value: { audioList: [] } },
+      ],
+    } });
+    return response({ code: 200, songs: [song(7), song(9)], privileges: [] });
+  }, session);
+  const daily = await plugin.browse({ page: "style-daily" });
+  assert.equal(daily.title, "每日风格推荐");
+  assert.match(daily.subtitle, /学习/);
+  assert.deepEqual(daily.sections[0].tracks.map(track => track.id), ["7"]);
+  const dj = await plugin.browse({ page: "aidj" });
+  assert.equal(dj.title, "私人 DJ");
+  assert.equal(dj.sections[0].tracks.length, 1);
+  assert.equal(dj.sections[0].tracks[0].id, "9");
+});
+
+// DIFM 频道列表点进频道后，曲目取流用的是频道重新下发的带签名直链。
+test("DIFM channels open and stream their direct audio", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const picture = "https://p1.music.126.net/channel.jpg";
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("difm/all/style/channel")) return response({ code: 200, data: { list: [{
+      id: 1020, name: "New", chineseName: "最新电音",
+      channels: [{ id: 10505, name: "Deep Progressive House", cover: picture }],
+    }] } });
+    if (url.includes("difm/playing/tracks/list")) return response({ code: 200, data: { list: [{
+      id: 246894728, name: "Britannia", artist: "A", cover: picture,
+      duration: 401, channelId: 10505, audio: "http://m7.music.126.net/britannia.mp3?sign=1",
+    }] } });
+    throw new Error(`unexpected URL: ${url}`);
+  }, session);
+  const channels = await plugin.browse({ page: "difm" });
+  assert.equal(channels.sections[0].title, "最新电音");
+  assert.deepEqual(channels.sections[0].links.map(link => link.page), ["difm:10505"]);
+  const channel = await plugin.browse({ page: "difm:10505" });
+  assert.equal(channel.sections[0].tracks[0].duration, 401000);
+  const audio = await plugin.stream({ id: "246894728", quality: "high" });
+  assert.equal(audio.type, "mp3");
+  assert.match(audio.url, /^https:\/\/m7\.music\.126\.net\/britannia\.mp3/);
+});
+
 // 歌手页在专辑之后追加相似歌手区块；接口失败时也不影响歌手本身。
 test("artist page appends similar artists as a section", async () => {
   const { plugin } = await setup(async (url) => {
