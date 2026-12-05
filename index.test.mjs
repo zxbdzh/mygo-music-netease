@@ -1941,6 +1941,8 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
   assert.equal(page.sections.find(section => section.title === "今日收听").tracks[0].id, "9");
   assert.equal(page.sections.find(section => section.title === "本月排行").tracks[0].playCount, 12);
   assert.equal(page.sections.find(section => section.title === "年度足迹").bars[0].label, "2025");
+  // 月分布跨周会出现两个同名的星期，标签改用日期。
+  assert.equal(page.sections.find(section => section.title === "本月分布").bars[0].label, "11月23日");
   const report = page.sections.find(section => section.title.startsWith("最近报告"));
   assert.ok(report, "the latest non-empty weekly report is shown");
   assert.ok(report.stats.some(stat => stat.label === "本周共听" && stat.value === "30 分钟"));

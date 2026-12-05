@@ -1036,10 +1036,15 @@ function listenTrack(item, detail) {
   };
 }
 
-function listenBars(details) {
+function listenMonthLabel(period) {
+  const date = new Date(`${period}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? String(period || "") : `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+function listenBars(details, labelOf = listenDayLabel) {
   return (details || []).map(day => {
     const seconds = Number(day.duration) || 0;
-    return { label: listenDayLabel(day.period), value: seconds, text: listenDuration(seconds * 1000) };
+    return { label: labelOf(day.period), value: seconds, text: listenDuration(seconds * 1000) };
   });
 }
 
@@ -1096,7 +1101,7 @@ async function listenPage() {
   }];
   if (todayTracks.length) sections.push({ title: "今日收听", tracks: todayTracks });
   if (weekDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本周分布", bars: listenBars(weekDays) });
-  if (monthDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本月分布", bars: listenBars(monthDays) });
+  if (monthDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本月分布", bars: listenBars(monthDays, listenMonthLabel) });
   if (rankTracks.length) sections.push({ title: "本月排行", tracks: rankTracks });
   if (years.length) {
     sections.push({
