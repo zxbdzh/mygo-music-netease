@@ -394,6 +394,54 @@ test("guests can discover entries but private recommendations ask for sign-in", 
   assert.equal(calls, 1);
 });
 
+// 首页入口打开就是歌曲列表时，用第一首的专辑封面当卡片图。
+test("home shows the first track cover for list entries", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const cover = id => `http://p1.music.126.net/cover-${id}.jpg`;
+  const songs = {
+    5: { ...song(5), al: { id: 6, picUrl: cover(5) } },
+    7: { ...song(7), al: { id: 6, picUrl: cover(7) } },
+    9: { ...song(9), al: { id: 6, picUrl: cover(9) } },
+  };
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("song/detail")) {
+      const { data } = decode(init.body);
+      return response({ code: 200, songs: JSON.parse(data.c).map(item => songs[item.id]), privileges: [] });
+    }
+    if (url.includes("aidj/content/rcmd/info")) return response({ code: 200, data: {
+      aiDjResources: [{ type: "song", value: { songData: songs[9] } }],
+    } });
+    if (url.includes("personalized/newsong")) return response({ code: 200, result: [{ song: songs[7] }] });
+    if (url.includes("sub/artist/new/works")) return response({ code: 200, data: {
+      newWorks: [{ info: { songLists: [songs[5]] } }], hasMore: false,
+    } });
+    return response({ code: 200, result: [] });
+  }, session);
+  const home = await plugin.home();
+  const links = home.sections.find(section => section.title === "为你推荐").links;
+  const imageOf = title => links.find(link => link.title === title).imageUrl || "";
+  assert.match(imageOf("私人 DJ"), /cover-9/);
+  assert.match(imageOf("推荐新音乐"), /cover-7/);
+  assert.match(imageOf("关注新歌"), /cover-5/);
+});
+
+// 列表为空或接口失败时，入口退回文字样式，不显示占位图。
+test("home leaves list entries without a cover when tracks are missing", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("aidj/content/rcmd/info")) return response({ code: 200, data: { aiDjResources: [] } });
+    if (url.includes("sub/artist/new/works")) return response({ code: 500, message: "no" });
+    return response({ code: 200, result: [] });
+  }, session);
+  const home = await plugin.home();
+  const links = home.sections.find(section => section.title === "为你推荐").links;
+  for (const title of ["私人 DJ", "推荐新音乐", "关注新歌"]) {
+    assert.equal(links.find(link => link.title === title).imageUrl || "", "");
+  }
+});
+
 
 // Daily songs and each FM mode use their own endpoint and account-aware details.
 test("daily, radar, personalized playlists and continuous FM map to host capabilities", async () => {
