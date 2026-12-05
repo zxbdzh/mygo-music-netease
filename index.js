@@ -502,7 +502,7 @@ async function newAlbumsPage(area, offset) {
 async function plazaTags() {
   const data = await request("/api/playlist/hottags");
   // 首页热标签已经够用，全部 70 个分类放在「全部分类」页。
-  return (data.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 16);
+  return (data.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 5);
 }
 
 async function plazaPage(cat, order, offset) {
@@ -551,7 +551,7 @@ async function highQualityPage(cat, lasttime) {
   const more = data.more && data.lasttime ? `highquality:${pageName(cat)}:${data.lasttime}` : "";
   const sections = [{
     title: "精品分类",
-    links: (tags.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 16)
+    links: (tags.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 5)
       .map(name => ({ title: name, page: `highquality:${pageName(name)}:0`, subtitle: name === cat ? "当前" : "" })),
   }, { playlists, empty: "暂时没有精品歌单", morePage: more }];
   return { title: `精品歌单 · ${cat}`, sections };
@@ -607,7 +607,7 @@ async function importPage(page) {
   if (!source) {
     return {
       title: "歌单导入",
-      sections: [{ title: "歌单导入", empty: "在插件设置里填写歌曲文字或歌单分享链接，再回到本页。" }],
+      sections: [{ empty: "在插件设置里填写歌曲文字或歌单分享链接，再回到本页。" }],
     };
   }
   const links = (source.match(/https?:\/\/[^\s<>"']+/g) || [])
