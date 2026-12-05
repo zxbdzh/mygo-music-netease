@@ -381,6 +381,11 @@ test("guests can discover entries but private recommendations ask for sign-in", 
   assert.ok(home.sections.some(section => section.links?.some(link => link.page === "daily")));
   // 入口拆成两组，单组最多五个，避免一行挤满。
   assert.equal(home.sections.find(section => section.title === "发现").links.length, 5);
+  // 私人DJ 已归入漫游站，不再占首页「为你推荐」的卡片位。
+  const recommends = home.sections.find(section => section.title === "为你推荐");
+  assert.equal(recommends.links.length, 5);
+  assert.equal(recommends.columns, 5);
+  assert.ok(!recommends.links.some(link => link.page === "aidj"));
   assert.ok(home.sections.find(section => section.title === "更多").links.length > 0);
   const pages = home.sections.flatMap(section => section.links?.map(link => link.page) || []);
   for (const page of ["import", "newsongs", "newreleases", "albums:ALL:0", "plaza", "highquality:全部:0"]) {
@@ -423,7 +428,6 @@ test("home shows the first track cover for list entries", async () => {
   const home = await plugin.home();
   const links = home.sections.find(section => section.title === "为你推荐").links;
   const imageOf = title => links.find(link => link.title === title).imageUrl || "";
-  assert.match(imageOf("私人 DJ"), /cover-9/);
   assert.match(imageOf("推荐新音乐"), /cover-7/);
   assert.match(imageOf("关注新歌"), /cover-5/);
 });
@@ -439,7 +443,7 @@ test("home leaves list entries without a cover when tracks are missing", async (
   }, session);
   const home = await plugin.home();
   const links = home.sections.find(section => section.title === "为你推荐").links;
-  for (const title of ["私人 DJ", "推荐新音乐", "关注新歌"]) {
+  for (const title of ["推荐新音乐", "关注新歌"]) {
     assert.equal(links.find(link => link.title === title).imageUrl || "", "");
   }
 });

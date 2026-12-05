@@ -1300,9 +1300,8 @@ async function firstTrackCover(load) {
 export async function home() {
   // 未登录时这几个入口没有内容，也避免为了封面去碰会话；登录后并行取，最慢的一个决定打开时间。
   const signedIn = !!currentSession().profile;
-  const [recommendations, aidjCover, newSongsCover, newReleasesCover] = await Promise.all([
+  const [recommendations, newSongsCover, newReleasesCover] = await Promise.all([
     discoverySection(),
-    signedIn ? firstTrackCover(privateDjPage) : "",
     signedIn ? firstTrackCover(newSongsPage) : "",
     signedIn ? firstTrackCover(() => newReleasesPage(0)) : "",
   ]);
@@ -1317,11 +1316,10 @@ export async function home() {
         { title: "音乐云盘", subtitle: "我的云盘歌曲", page: "cloud:0" },
         { title: "歌单导入", subtitle: "从文字或分享链接导入", page: "import" },
       ] },
-      // 6 个入口固定一行，宿主按此列数压缩卡片宽度。
-      { title: "为你推荐", columns: 6, links: [
+      // 5 个入口固定一行，宿主按此列数压缩卡片宽度。
+      { title: "为你推荐", columns: 5, links: [
         { title: "每日推荐", subtitle: "每天更新，为你推荐好音乐", page: "daily", imageUrl: discoveryCover(0) },
         { title: "私人雷达", subtitle: "发现属于你的音乐", page: "radar", imageUrl: discoveryCover(1) },
-        { title: "私人 DJ", subtitle: "按你的口味连续推荐", page: "aidj", imageUrl: aidjCover },
         { title: "个性化歌单", subtitle: "网易云为你推荐的歌单", page: "recommendations", imageUrl: discoveryCover(2) },
         { title: "推荐新音乐", subtitle: "新歌抢先听", page: "newsongs", imageUrl: newSongsCover },
         { title: "关注新歌", subtitle: "你关注的歌手有新作品", page: "newreleases", imageUrl: newReleasesCover },

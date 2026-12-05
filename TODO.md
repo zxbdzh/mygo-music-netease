@@ -6,6 +6,8 @@
 - 结果：隔离修复index.js中响应已完成、外层调用尚未恢复时退出登录仍返回旧音源的竞态；所有共享请求等待者返回前检查epoch。index.test.mjs增加完成时退出和共享失败清理回归，14项相关检查通过；真实moejs合成回归原版失败、修复版通过。没有真实网络或账号操作，不涉及UA/风控，不声称修复460。
 - 发布：准备v0.1.13；只含独立竞态修复，PR26不包含在内。
 
+- [x] 2026-12-05 · Claude Code（Codeg / Windows）· 按用户要求删掉首页「为你推荐」里的私人DJ 入口：该入口已并入漫游站，首页推荐改为 5 张卡（`columns: 5`），不再为它请求一次列表拿封面。版本 0.6.10，110 项测试通过，已安装本机。
+
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 私人DJ 补上主持语音并改成持续生成模式：`/api/aidj/content/rcmd/info` 的 `type=audio` 条目映射成 `aidj:<audioId>` 曲目（时长转毫秒，封面借相邻歌曲），直链按 audioId 记入 `aidjVoices` 存储（按 validTime 过期、最多 200 条），`stream` 直接返回该直链；语音不参与喜欢、歌词、评论、歌单和播放上报。新增 `AIDJ` 站，`stationNext` 每批推进 `lastRequestTimestamp` 取下一批，页面顶部放站卡开始连续播放，漫游页切换器也加入私人DJ（宿主上限 4→5）。真实登录态验证：页面 3 首、下一批 5 条（2 段语音 + 3 首）、语音直链 HEAD 200、歌曲正常取流、首页封面正常。版本 0.6.9，110 项测试通过，已安装本机。
 
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 播客发现页上线：`/api/djradio/hot/v1`、`/api/djradio/recommend/v1`、`/api/djradio/personalize/rcmd`、`/api/djradio/toplist/pay` 四个区块（跨区块按 id 去重），`/api/djradio/category/get` 分类入口（19 类），分类页用 hot/v1 带 cateId，榜单页覆盖新晋/热门电台（`/api/djradio/toplist`）、付费精选（`/api/djradio/toplist/pay`）、节目榜（`/api/program/toplist/v1`，映射成节目曲目）；首页「更多」加入口。真实登录态验证：热门 11、精选 10、个性推荐 7、付费 12、情感分类 23、榜单 22/22/30/30 条。版本 0.6.7，109 项测试通过，已安装本机。遗留：主播榜（dj/toplist/hours 等）是用户排行，宿主没有用户页，暂不接；音乐日历仍只有演出事件。
