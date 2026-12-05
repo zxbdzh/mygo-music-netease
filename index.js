@@ -279,7 +279,7 @@ function toPlaylist(playlist) {
 function toShow(show) {
   return {
     id: String(show.id), name: show.name || "", imageUrl: artworkURL(show.picUrl),
-    description: show.desc || "", publisher: show.dj?.nickname || "",
+    description: show.desc || show.rcmdtext || "", publisher: show.dj?.nickname || show.creatorName || "",
     episodeCount: show.programCount || 0, subscribed: !!show.subed,
   };
 }
@@ -904,6 +904,77 @@ async function privateDjPage() {
   };
 }
 
+// 播客发现：推荐、热门、精选、分类和榜单入口放在同一页；
+// 单块接口失败只少一块，不影响其他入口。
+async function podcastPage() {
+  const [hot, picked, personal, paid, categoryData] = await Promise.all([
+    eapi("/api/djradio/hot/v1", { limit: 12, offset: 0 }, { keepSession: true }).catch(() => null),
+    eapi("/api/djradio/recommend/v1", {}, { keepSession: true }).catch(() => null),
+    eapi("/api/djradio/personalize/rcmd", { limit: 12 }, { keepSession: true }).catch(() => null),
+    eapi("/api/djradio/toplist/pay", { limit: 12 }, { keepSession: true }).catch(() => null),
+    eapi("/api/djradio/category/get", {}, { keepSession: true }).catch(() => null),
+  ]);
+  // 同一个播客可能同时出现在热门和精选里，按 id 去重后再分区块。
+  const seen = new Set();
+  const toShows = items => (items || [])
+    .filter(item => item?.id && !seen.has(String(item.id)) && seen.add(String(item.id)))
+    .map(toShow);
+  const sections = [];
+  const add = (title, items) => {
+    const shows = toShows(items);
+    if (shows.length) sections.push({ title, shows });
+  };
+  add("热门播客", hot?.djRadios);
+  add("精选播客", picked?.djRadios);
+  add("个性推荐", personal?.data);
+  add("付费精选", paid?.data?.list);
+  const categories = (categoryData?.categories || []).filter(category => category?.id);
+  if (categories.length) {
+    sections.push({ title: "播客分类", links: categories.map(category => ({
+      title: category.name || "分类",
+      page: `podcast-category:${category.id}`,
+      imageUrl: artworkURL(category.picWebUrl || category.pic96x96Url),
+    })) });
+  }
+  sections.push({ title: "电台榜单", links: [
+    { title: "新晋电台", page: "podcast-chart:new" },
+    { title: "热门电台", page: "podcast-chart:hot" },
+    { title: "付费精选", page: "podcast-chart:pay" },
+    { title: "节目榜", page: "podcast-chart:program" },
+  ] });
+  return { title: "播客发现", subtitle: "热门、精选与分类", sections };
+}
+
+async function podcastCategoryPage(categoryId) {
+  const [data, categoryData] = await Promise.all([
+    eapi("/api/djradio/hot/v1", { cateId: categoryId, limit: 24, offset: 0 }, { keepSession: true }),
+    eapi("/api/djradio/category/get", {}, { keepSession: true }).catch(() => null),
+  ]);
+  const name = (categoryData?.categories || []).find(category => String(category.id) === String(categoryId))?.name || "播客分类";
+  return {
+    title: name,
+    subtitle: "这个分类下的热门播客",
+    sections: [{ shows: (data.djRadios || []).map(toShow), empty: "这个分类暂时没有播客" }],
+  };
+}
+
+async function podcastChartPage(type) {
+  if (type === "program") {
+    const data = await eapi("/api/program/toplist/v1", { limit: 30, offset: 0 }, { keepSession: true });
+    const tracks = (data.toplist || []).map(item => item.program).filter(Boolean)
+      .map(program => toEpisode(program, program.radio || {}));
+    return { title: "节目榜", sections: [{ tracks, empty: "暂时没有节目榜" }] };
+  }
+  const paid = type === "pay";
+  const data = await eapi(paid ? "/api/djradio/toplist/pay" : "/api/djradio/toplist",
+    paid ? { limit: 30 } : { limit: 30, offset: 0, type: type === "hot" ? 1 : 0 }, { keepSession: true });
+  const items = paid ? data.data?.list : data.toplist;
+  return {
+    title: paid ? "付费精选" : type === "hot" ? "热门电台榜" : "新晋电台榜",
+    sections: [{ shows: (items || []).map(toShow), empty: "暂时没有电台榜" }],
+  };
+}
+
 async function difmPage() {
   await requireAccount();
   const [data, subscribed] = await Promise.all([
@@ -1176,6 +1247,7 @@ export async function home() {
         { title: "曲风浏览", subtitle: "按曲风找歌、专辑和歌单", page: "styles" },
         { title: "每日风格推荐", subtitle: "按你设置的风格推荐", page: "style-daily" },
         { title: "DIFM 电台", subtitle: "按风格频道持续播放", page: "difm" },
+        { title: "播客发现", subtitle: "热门、精选与分类", page: "podcasts" },
         { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },
         { title: "历史日推", subtitle: "回看往期每日推荐", page: "daily-history" },
       ] },
@@ -1284,6 +1356,9 @@ export async function browse({ page }) {
     return styleConfigSave(categoryId, tagId);
   }
   if (page === "aidj") return privateDjPage();
+  if (page === "podcasts") return podcastPage();
+  if (page.startsWith("podcast-category:")) return podcastCategoryPage(page.slice("podcast-category:".length));
+  if (page.startsWith("podcast-chart:")) return podcastChartPage(page.slice("podcast-chart:".length));
   if (page === "difm") return difmPage();
   if (page.startsWith("difm-fav:")) {
     const [, channelId, action] = page.split(":");

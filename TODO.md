@@ -6,6 +6,8 @@
 - 结果：隔离修复index.js中响应已完成、外层调用尚未恢复时退出登录仍返回旧音源的竞态；所有共享请求等待者返回前检查epoch。index.test.mjs增加完成时退出和共享失败清理回归，14项相关检查通过；真实moejs合成回归原版失败、修复版通过。没有真实网络或账号操作，不涉及UA/风控，不声称修复460。
 - 发布：准备v0.1.13；只含独立竞态修复，PR26不包含在内。
 
+- [x] 2026-12-05 · Claude Code（Codeg / Windows）· 播客发现页上线：`/api/djradio/hot/v1`、`/api/djradio/recommend/v1`、`/api/djradio/personalize/rcmd`、`/api/djradio/toplist/pay` 四个区块（跨区块按 id 去重），`/api/djradio/category/get` 分类入口（19 类），分类页用 hot/v1 带 cateId，榜单页覆盖新晋/热门电台（`/api/djradio/toplist`）、付费精选（`/api/djradio/toplist/pay`）、节目榜（`/api/program/toplist/v1`，映射成节目曲目）；首页「更多」加入口。真实登录态验证：热门 11、精选 10、个性推荐 7、付费 12、情感分类 23、榜单 22/22/30/30 条。版本 0.6.7，109 项测试通过，已安装本机。遗留：主播榜（dj/toplist/hours 等）是用户排行，宿主没有用户页，暂不接；音乐日历仍只有演出事件。
+
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 听歌排行带上播放次数：插件把 `/api/v1/play/record` 的 `playCount` 随曲目返回，宿主在时长前显示「播放 N 次」，仅排行数据出现该列。版本 0.6.6，108 项测试通过，已安装本机。
 
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 「为你推荐」里进去就是歌曲列表的入口（私人 DJ、推荐新音乐、关注新歌）改为封面卡片，封面取列表第一首的专辑图；未登录或列表为空时退回文字入口。版本 0.6.5，108 项测试通过，已安装本机。

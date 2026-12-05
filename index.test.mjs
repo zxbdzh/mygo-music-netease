@@ -1830,6 +1830,43 @@ test("daily style and private DJ pages use the signed-in account", async () => {
   assert.equal(dj.sections[0].tracks[0].id, "9");
 });
 
+// 播客发现把推荐、热门、精选、分类和榜单放在同一页，重复播客只出现一次。
+test("podcast discovery, categories and charts map to shows", async () => {
+  const radio = (id, name) => ({ id, name, picUrl: `http://p1.music.126.net/${id}.jpg`, programCount: 3, subed: false, dj: { nickname: "DJ" } });
+  const { plugin } = await setup(async url => {
+    if (url.includes("djradio/hot/v1")) return response({ code: 200, djRadios: [radio(1, "Hot One"), radio(2, "Hot Two")] });
+    if (url.includes("djradio/recommend/v1")) return response({ code: 200, djRadios: [radio(2, "Hot Two"), radio(3, "Picked")] });
+    if (url.includes("djradio/personalize/rcmd")) return response({ code: 200, data: [radio(4, "Personal")] });
+    if (url.includes("djradio/toplist/pay")) return response({ code: 200, data: { list: [radio(5, "Paid")] } });
+    if (url.includes("djradio/category/get")) return response({ code: 200, categories: [{ id: 3, name: "情感" }, { id: 4, name: "音乐" }] });
+    if (url.includes("djradio/toplist")) return response({ code: 200, toplist: [radio(6, "Ranked")] });
+    if (url.includes("program/toplist/v1")) return response({ code: 200, toplist: [{ program: {
+      id: 9, name: "Episode", duration: 60000, createTime: 1700000000000,
+      mainSong: { id: 10, name: "Episode" }, radio: { id: 7, name: "Show" },
+    } }] });
+    return response({ code: 200, result: [] });
+  });
+  const page = await plugin.browse({ page: "podcasts" });
+  assert.equal(page.title, "播客发现");
+  assert.deepEqual(page.sections.map(section => section.title),
+    ["热门播客", "精选播客", "个性推荐", "付费精选", "播客分类", "电台榜单"]);
+  assert.deepEqual(page.sections[0].shows.map(show => show.id), ["1", "2"]);
+  // 热门和精选重复的播客只保留第一次出现。
+  assert.deepEqual(page.sections[1].shows.map(show => show.id), ["3"]);
+  assert.equal(page.sections.find(section => section.title === "播客分类").links.length, 2);
+
+  const category = await plugin.browse({ page: "podcast-category:3" });
+  assert.equal(category.title, "情感");
+  assert.equal(category.sections[0].shows.length, 2);
+
+  const chart = await plugin.browse({ page: "podcast-chart:hot" });
+  assert.equal(chart.title, "热门电台榜");
+  assert.equal(chart.sections[0].shows[0].id, "6");
+
+  const programs = await plugin.browse({ page: "podcast-chart:program" });
+  assert.equal(programs.sections[0].tracks[0].id, "program:9:10");
+});
+
 // 其他版本用同名搜索找翻唱/Live，同名的原曲和不同名的结果都排除。
 test("alternatives search the same title and drop the original", async () => {
   const songs = {
