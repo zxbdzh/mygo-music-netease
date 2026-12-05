@@ -464,6 +464,10 @@ function discoveryCover(index) {
 // 新碟上架的地区代码由网易接口定义，顺序也用于页面上的地区切换。
 const NEW_ALBUM_AREAS = [["ALL", "全部"], ["ZH", "华语"], ["EA", "欧美"], ["KR", "韩国"], ["JP", "日本"]];
 const NEW_ALBUM_AREA_NAMES = Object.fromEntries(NEW_ALBUM_AREAS);
+// 歌手分类与地区代码由网易接口定义，顺序也用于页面上的筛选栏。
+const ARTIST_AREAS = [["-1", "全部"], ["7", "华语"], ["96", "欧美"], ["8", "日本"], ["16", "韩国"], ["0", "其他"]];
+const ARTIST_TYPES = [["-1", "全部"], ["1", "男歌手"], ["2", "女歌手"], ["3", "乐队"]];
+const TOP_SONG_AREAS = [["0", "全部"], ["7", "华语"], ["96", "欧美"], ["8", "日本"], ["16", "韩国"]];
 // 导入任务的终态；非终态继续提示等待，不把它当成失败。
 const IMPORT_FINISHED = new Set(["COMPLETE", "FAILED", "PLAYLIST_DELETE", "PLAYLIST_FULL_SOME_SUCCESS", "PLAYLIST_FULL_NONE_SUCCESS", "RECOGNIZE_NO_SONGS"]);
 const IMPORT_MESSAGES = {
@@ -614,6 +618,106 @@ async function newReleasesPage(cursor) {
   };
 }
 
+// 热搜接口和默认搜索词都是可选的入口数据；热搜为空时整页报错，
+// 默认词失败只少一行，不影响榜单。
+async function hotSearchPage() {
+  const [hot, fallback] = await Promise.all([
+    request("/api/hotsearchlist/get"),
+    request("/api/search/defaultkeyword/get").catch(() => ({})),
+  ]);
+  const list = Array.isArray(hot.data) ? hot.data : hot.data?.data || [];
+  const words = list.map(item => item?.searchWord).filter(Boolean);
+  if (!words.length) throw new Error("网易云未返回热搜列表");
+  const keyword = fallback.data?.realkeyword || fallback.data?.showkeyword || "";
+  const sections = [];
+  if (keyword) sections.push({ title: "默认搜索", links: [{ title: keyword, page: `searchq:${pageName(keyword)}` }] });
+  sections.push({
+    title: "热搜榜",
+    // 热搜词没有图，宿主会排成紧凑胶囊；点开是插件内的综合搜索结果页。
+    links: words.map(word => ({ title: word, page: `searchq:${pageName(word)}` })),
+  });
+  return { title: "热搜榜", subtitle: keyword ? `默认搜索：${keyword}` : "", sections };
+}
+
+// 热搜词点进来后按歌曲、歌手、专辑、歌单分组展示首批结果，
+// 不替代宿主搜索页，只补上从热搜直接看结果的入口。
+async function searchResultsPage(word) {
+  const [tracks, artists, albums, playlists] = await Promise.all([
+    search({ query: word, kind: "tracks" }),
+    search({ query: word, kind: "artists" }),
+    search({ query: word, kind: "albums" }),
+    search({ query: word, kind: "playlists" }),
+  ]);
+  const sections = [];
+  if (tracks.tracks.length) sections.push({ title: "歌曲", tracks: tracks.tracks });
+  if (artists.artists.length) sections.push({ title: "歌手", artists: artists.artists });
+  if (albums.albums.length) sections.push({ title: "专辑", albums: albums.albums });
+  if (playlists.playlists.length) sections.push({ title: "歌单", playlists: playlists.playlists });
+  if (!sections.length) sections.push({ empty: "没有找到相关内容" });
+  return { title: `搜索：${word}`, sections };
+}
+
+// 历史日推的日期列表在不同版本里放在 dates 或 data.dates，
+// 统一抽出字符串日期，避免因一层包装差异整页失败。
+function historyDates(data) {
+  const raw = data.dates || data.data?.dates || data.data?.data?.dates || data.history || [];
+  return (Array.isArray(raw) ? raw : [])
+    .map(item => (typeof item === "string" ? item : item?.date))
+    .filter(Boolean);
+}
+
+async function dailyHistoryPage() {
+  const dates = historyDates(await request("/api/discovery/recommend/songs/history/recent"));
+  // 未开通黑胶或近期没有记录时网易云返回空日期，这不是错误。
+  if (!dates.length) return { title: "历史日推", sections: [{ empty: "暂无可回看的历史日推（网易云需要黑胶 VIP）" }] };
+  return {
+    title: "历史日推",
+    subtitle: "选择日期，回看当天的每日推荐",
+    sections: [{ links: dates.map(date => ({ title: date, page: `daily-history:${date}` })) }],
+  };
+}
+
+async function dailyHistoryDetailPage(date) {
+  const data = await request("/api/discovery/recommend/songs/history/detail", { date });
+  const songs = data.data?.songs || data.songs || [];
+  if (!Array.isArray(songs)) throw new Error("网易云未返回历史日推歌曲");
+  const tracks = (await songDetails(songs.map(item => item.id), songs)).map(toTrack);
+  return { title: `历史日推 · ${date}`, sections: [{ tracks, empty: "这一天没有推荐歌曲" }] };
+}
+
+async function artistListPage(area, type, offset) {
+  const data = await request("/api/v1/artist/list", { area, type, limit: PAGE_SIZE, offset, total: "true" });
+  if (!Array.isArray(data.artists)) throw new Error("网易云未返回有效的歌手列表");
+  const artists = data.artists.map(toArtist);
+  // more 由接口直接给出；缺失时保守地不提供下一页，避免无限翻页。
+  const more = data.more && artists.length ? `artists:${area}:${type}:${offset + artists.length}` : "";
+  return {
+    title: "歌手分类",
+    sections: [
+      { title: "地区", filters: ARTIST_AREAS.map(([code, name]) => ({ title: name, page: `artists:${code}:${type}:0`, active: code === String(area) })) },
+      { title: "类型", filters: ARTIST_TYPES.map(([code, name]) => ({ title: name, page: `artists:${area}:${code}:0`, active: code === String(type) })) },
+      { artists, empty: "没有找到歌手", morePage: more },
+    ],
+  };
+}
+
+async function topSongsPage(area) {
+  // 新歌速递接口一次返回整批（按地区），没有 offset 分页。
+  const data = await request("/api/v1/discovery/new/songs", { areaId: area });
+  const songs = data.data || data.songs || data.newSongs || [];
+  if (!Array.isArray(songs)) throw new Error("网易云未返回有效的新歌列表");
+  // 这个接口的歌曲自带 privilege，直接映射即可，不必再查一次详情。
+  const tracks = songs.map(toTrack);
+  const name = Object.fromEntries(TOP_SONG_AREAS)[area] || "全部";
+  return {
+    title: `新歌速递 · ${name}`,
+    sections: [
+      { title: "地区", filters: TOP_SONG_AREAS.map(([code, label]) => ({ title: label, page: `topsongs:${code}`, active: code === String(area) })) },
+      { tracks, empty: "暂时没有新歌" },
+    ],
+  };
+}
+
 // 导入内容优先用页面输入，旧版宿主没有输入行时退回插件设置。
 // 页面只负责建任务、查状态，避免打开时无声地重复建任务，同一段内容只建一次。
 async function importPage(page, text) {
@@ -695,6 +799,10 @@ export async function home() {
         { title: "新碟上架", subtitle: "按地区浏览新专辑", page: "albums:ALL:0" },
         { title: "歌单广场", subtitle: "按分类和热度找歌单", page: "plaza" },
         { title: "精品歌单", subtitle: "编辑精选歌单", page: "highquality:全部:0" },
+        { title: "新歌速递", subtitle: "按地区看最新发行的歌", page: "topsongs:0" },
+        { title: "歌手分类", subtitle: "按地区和类型找歌手", page: "artists:-1:-1:0" },
+        { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },
+        { title: "历史日推", subtitle: "回看往期每日推荐", page: "daily-history" },
       ] },
       { title: "私人漫游", stations: stationList() },
       recommendations,
@@ -778,6 +886,15 @@ export async function browse({ page }) {
     const lasttime = Number(rawLast);
     return highQualityPage(pageValue(rawCat) || "全部", Number.isSafeInteger(lasttime) && lasttime > 0 ? lasttime : 0);
   }
+  if (page === "hotsearch") return hotSearchPage();
+  if (page.startsWith("searchq:")) return searchResultsPage(pageValue(page.slice("searchq:".length)));
+  if (page === "daily-history") return dailyHistoryPage();
+  if (page.startsWith("daily-history:")) return dailyHistoryDetailPage(page.slice("daily-history:".length));
+  if (page.startsWith("artists:")) {
+    const [, rawArea, rawType, rawOffset] = page.split(":");
+    return artistListPage(rawArea || "-1", rawType || "-1", pageOffset(Number(rawOffset)));
+  }
+  if (page.startsWith("topsongs:")) return topSongsPage(page.split(":")[1] || "0");
   if (page.startsWith("import:input:")) return importPage(page, queryValue(page.slice("import:input:".length)));
   if (page === "import" || page.startsWith("import:")) return importPage(page);
   if (page.startsWith("imported:")) {

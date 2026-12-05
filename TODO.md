@@ -146,6 +146,8 @@
 
 ### P1 · 值得接入（需要入口或交互设计，2–5 天）
 
+> 2026-12-05 批次 1 已在 0.5.3 落地：热搜榜（`/api/hotsearchlist/get`、`/api/search/defaultkeyword/get`，点词进插件内综合结果页）、历史日推（`/api/discovery/recommend/songs/history/recent` 与 detail）、歌手分类（`/api/v1/artist/list`）、新歌速递（`/api/v1/discovery/new/songs`），四个入口都挂在发现页。真实网络已验证页面可返回数据；历史日推在无黑胶或没有记录的时候显示空状态。
+
 | 接口 | 名称 | 落地说明 |
 | --- | --- | --- |
 | `/artist/list` | 歌手分类列表 | 新歌速递、按分类找歌手 |

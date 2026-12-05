@@ -1605,6 +1605,95 @@ test("followed artists' new songs flatten blocks and advance by publishTime", as
   assert.equal(starts[1].timestamp, "111");
 });
 
+// 热搜榜把默认词和热搜词都映射成可点击的搜索页入口。
+test("hot search lists the default keyword and hot words", async () => {
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("hotsearchlist")) return response({ code: 200, data: [{ searchWord: "热搜词一" }, { searchWord: "晴天" }] });
+    if (url.includes("defaultkeyword")) return response({ code: 200, data: { realkeyword: "网易云" } });
+    return response({ code: 200 });
+  });
+  const page = await plugin.browse({ page: "hotsearch" });
+  assert.equal(page.title, "热搜榜");
+  assert.equal(page.subtitle, "默认搜索：网易云");
+  assert.deepEqual(page.sections[0].links.map(link => link.page), ["searchq:%E7%BD%91%E6%98%93%E4%BA%91"]);
+  assert.deepEqual(page.sections[1].links.map(link => link.page), ["searchq:" + encodeURIComponent("热搜词一"), "searchq:" + encodeURIComponent("晴天")]);
+});
+
+// 热搜词打开后按歌曲、歌手、专辑、歌单分组展示首批结果。
+test("a hot search word shows grouped results", async () => {
+  const { plugin } = await setup(async (url) => {
+    const type = new URL(url).searchParams.get("type");
+    if (type === "1") return response({ code: 200, result: { songs: [], songCount: 0 } });
+    if (type === "100") return response({ code: 200, result: { artists: [{ id: 5, name: "A" }] } });
+    if (type === "10") return response({ code: 200, result: { albums: [{ id: 6, name: "B" }] } });
+    return response({ code: 200, result: { playlists: [{ id: 9, name: "C" }] } });
+  });
+  const page = await plugin.browse({ page: "searchq:" + encodeURIComponent("A B") });
+  assert.equal(page.title, "搜索：A B");
+  assert.deepEqual(page.sections.map(section => section.title), ["歌手", "专辑", "歌单"]);
+  assert.deepEqual(page.sections.map(section => (section.artists || section.albums || section.playlists)[0].id), ["5", "6", "9"]);
+});
+
+// 历史日推先列日期，点进某天再取当天歌曲。
+test("daily history lists dates and opens one day", async () => {
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("history/recent")) return response({ code: 200, data: { dates: ["2026-12-04", "2026-12-03"] } });
+    if (url.includes("history/detail")) {
+      assert.equal(new URL(url).searchParams.get("date"), "2026-12-04");
+      return response({ code: 200, data: { songs: [song(1)] } });
+    }
+    const { path, data } = decode(init.body);
+    assert.equal(path, "/api/v3/song/detail");
+    assert.deepEqual(data.c, JSON.stringify([{ id: 1 }]));
+    return response({ code: 200, songs: [song(1)], privileges: [] });
+  });
+  const page = await plugin.browse({ page: "daily-history" });
+  assert.deepEqual(page.sections[0].links.map(link => link.title), ["2026-12-04", "2026-12-03"]);
+  const day = await plugin.browse({ page: "daily-history:2026-12-04" });
+  assert.deepEqual(day.sections[0].tracks.map(track => track.id), ["1"]);
+});
+
+// 没有黑胶或近期无记录时返回空日期，页面提示原因而不是报错。
+test("daily history explains an empty date list", async () => {
+  const { plugin } = await setup(async () => response({ code: 200, data: { dates: [] } }));
+  const page = await plugin.browse({ page: "daily-history" });
+  assert.match(page.sections[0].empty, /黑胶/);
+});
+
+// 歌手分类保留地区和类型筛选，并用接口的 more 推进偏移。
+test("artist categories page filters by area and type", async () => {
+  const { plugin } = await setup(async (url) => {
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("area"), "7");
+    assert.equal(query.get("type"), "1");
+    assert.equal(query.get("offset"), "30");
+    return response({ code: 200, more: true, artists: [{ id: 5, name: "A", img1v1Url: "" }] });
+  });
+  const page = await plugin.browse({ page: "artists:7:1:30" });
+  assert.equal(page.title, "歌手分类");
+  assert.equal(page.sections[0].filters.find(link => link.active).title, "华语");
+  assert.equal(page.sections[1].filters.find(link => link.active).title, "男歌手");
+  assert.equal(page.sections[2].artists[0].id, "5");
+  assert.equal(page.sections[2].morePage, "artists:7:1:31");
+});
+
+// 新歌速递按地区切换，歌曲自带 privilege 时直接映射。
+test("new song express maps areas and inline privileges", async () => {
+  const { plugin } = await setup(async (url) => {
+    assert.equal(new URL(url).searchParams.get("areaId"), "96");
+    return response({ code: 200, data: [{
+      id: 2, name: "Song 2", duration: 180000,
+      artists: [{ id: 5, name: "A" }], album: { id: 6, name: "B" },
+      privilege: { st: 0, pl: 320000 },
+    }] });
+  });
+  const page = await plugin.browse({ page: "topsongs:96" });
+  assert.equal(page.title, "新歌速递 · 欧美");
+  assert.equal(page.sections[0].filters.find(link => link.active).page, "topsongs:96");
+  assert.equal(page.sections[1].tracks[0].id, "2");
+  assert.equal(page.sections[1].tracks[0].unavailable, false);
+});
+
 test("playlist import creates once, reports status and links the imported playlist", async () => {
   let created = 0;
   const { plugin } = await setup(async (url, init) => {
