@@ -40,6 +40,10 @@ let discoveryCovers = null;
 let heartState = null;
 let pendingHeart = null;
 let commentSnapshot = null;
+// 私人DJ 的语音直链约 24 小时有效，按 audioId 记住，播放时直接取用。
+let aidjVoices = null;
+// 私人DJ 用时间戳推进批次；同一毫秒内连续请求会拿到同一批，必须严格递增。
+let aidjStamp = 0;
 
 function currentSession() {
   if (!session) session = host.storage.get("session") || { cookies: {}, profile: null };
@@ -308,6 +312,10 @@ function trackIdentity(value) {
     const program = idOf(match[1]);
     return { program, audio: match[2] ? idOf(match[2]) : null, thread: `A_DJ_1_${program}` };
   }
+  // 私人DJ 的主持语音是独立音频，不属于歌曲或节目；
+  // 用 aidj: 前缀区分，避免被当成歌曲 ID 去请求取流、评论和喜欢状态。
+  const voice = /^aidj:(.+)$/.exec(String(value));
+  if (voice) return { voice: voice[1], audio: voice[1], thread: "" };
   const audio = idOf(value);
   return { audio, thread: `R_SO_4_${audio}` };
 }
@@ -890,17 +898,100 @@ async function styleConfigSave(categoryId, tagId) {
   return styleConfigPage();
 }
 
+const AIDJ_STATION = "AIDJ";
+const AIDJ_VOICES_KEY = "aidjVoices";
+const AIDJ_NAME = "私人 DJ";
+
+// 语音直链带签名，只在这里登记，后续取流按 audioId 查回。
+function aidjVoiceStore() {
+  if (aidjVoices) return aidjVoices;
+  const stored = host.storage.get(AIDJ_VOICES_KEY) || {};
+  const now = Date.now();
+  aidjVoices = new Map(Object.entries(stored).filter(([, entry]) => entry?.url && entry.expires > now));
+  return aidjVoices;
+}
+
+function rememberAidjVoices(resources) {
+  const store = aidjVoiceStore();
+  let changed = false;
+  for (const resource of resources) {
+    if (resource?.type !== "audio") continue;
+    const audio = (resource.value?.audioList || []).find(item => item?.audioId && item?.audioUrl);
+    if (!audio) continue;
+    // validTime 是秒，缺省按接口惯例的 24 小时处理。
+    const ttl = (Number(audio.validTime) || 86399) * 1000;
+    store.set(String(audio.audioId), { url: secureURL(audio.audioUrl), expires: Date.now() + ttl });
+    changed = true;
+  }
+  if (!changed) return;
+  // 清掉过期项，并保留最近 200 段，长时间使用不会无限增长。
+  const now = Date.now();
+  const kept = [...store].filter(([, entry]) => entry.expires > now).slice(-200);
+  aidjVoices = new Map(kept);
+  host.storage.set(AIDJ_VOICES_KEY, Object.fromEntries(kept));
+}
+
+function aidjVoiceURL(value) {
+  const match = /^aidj:(.+)$/.exec(String(value));
+  if (!match) return "";
+  const entry = aidjVoiceStore().get(match[1]);
+  return entry && entry.expires > Date.now() ? entry.url : "";
+}
+
+// 每次请求推进时间戳，服务端才会给出下一批推荐；同一时间戳会重复上一批。
+async function aidjBatch() {
+  const stamp = Math.max(Date.now(), aidjStamp + 1);
+  aidjStamp = stamp;
+  const data = await eapi("/api/aidj/content/rcmd/info", {
+    extInfo: JSON.stringify({ noAidjToAidj: false, lastRequestTimestamp: stamp, listenedTs: false }),
+  }, { keepSession: true });
+  const resources = data.data?.aiDjResources || [];
+  rememberAidjVoices(resources);
+  return { resources, tagName: data.data?.tagName || "" };
+}
+
+// 歌曲和主持语音按接口给出的顺序混排；语音借用前一首歌的封面，
+// 没有歌曲时用首页图，避免在列表里出现一块空白。
+function aidjTracks(resources, fallbackCover = "") {
+  const tracks = [];
+  let cover = fallbackCover;
+  for (const resource of resources) {
+    const value = resource?.value || {};
+    if (resource?.type === "song" && value.songData) {
+      const track = toTrack(value.songData);
+      if (track.album?.imageUrl) cover = track.album.imageUrl;
+      tracks.push(track);
+      continue;
+    }
+    if (resource?.type !== "audio") continue;
+    const audio = (value.audioList || []).find(item => item?.audioId && item?.audioUrl);
+    if (!audio) continue;
+    tracks.push({
+      id: `aidj:${audio.audioId}`,
+      name: audio.textType ? `${AIDJ_NAME}·${audio.textType}` : AIDJ_NAME,
+      artists: [{ id: "", name: AIDJ_NAME }],
+      album: { id: "", name: AIDJ_NAME, imageUrl: cover },
+      duration: Math.round((Number(audio.duration) || 0) * 1000),
+      url: "",
+      unavailable: false,
+    });
+  }
+  return tracks;
+}
+
 async function privateDjPage() {
   await requireAccount();
-  const data = await eapi("/api/aidj/content/rcmd/info", {
-    extInfo: JSON.stringify({ noAidjToAidj: false, lastRequestTimestamp: Date.now(), listenedTs: false }),
-  }, { keepSession: true });
-  // 资源混有主持语音（type=audio），宿主只能按歌曲取流，语音条目跳过。
-  const songs = (data.data?.aiDjResources || []).filter(item => item.type === "song" && item.value?.songData);
+  const { resources, tagName } = await aidjBatch();
+  const tracks = aidjTracks(resources, discoveryCover(0));
+  const description = "按你的口味连续推荐，DJ 会穿插讲解";
   return {
-    title: "私人 DJ",
-    subtitle: data.data?.tagName || "",
-    sections: [{ tracks: songs.map(item => toTrack(item.value.songData)), empty: "暂时没有 DJ 推荐" }],
+    title: AIDJ_NAME,
+    subtitle: tagName || description,
+    sections: [
+      // 这一页只预览本轮内容；点这张卡从同一个站开始，播放到末尾由 stationNext 接着生成。
+      { stations: [{ id: AIDJ_STATION, name: AIDJ_NAME, description, imageUrl: tracks[0]?.album?.imageUrl || discoveryCover(0) }] },
+      { title: "本轮推荐", tracks, empty: "暂时没有 DJ 推荐" },
+    ],
   };
 }
 
@@ -1546,7 +1637,7 @@ export async function liked({ offset = 0 }) {
 
 export async function isLiked({ ids }) {
   const identities = ids.map(id => ({ id, ...trackIdentity(id) }));
-  const songs = identities.filter(item => !item.program);
+  const songs = identities.filter(item => !item.program && !item.voice);
   const result = Object.fromEntries(ids.map(id => [id, false]));
   // The host also asks about episode IDs. This read-only podcast integration
   // does not export likeEpisode and must not query song likes for episodes.
@@ -1561,6 +1652,7 @@ export async function isLiked({ ids }) {
 export async function like({ id, on }) {
   const identity = trackIdentity(id);
   if (identity.program) throw fail("unsupported", "暂不支持喜欢或取消喜欢播客节目");
+  if (identity.voice) throw fail("unsupported", "暂不支持喜欢 DJ 语音");
   const activeSession = currentSession();
   const generation = epoch;
   await requireAccount();
@@ -1616,6 +1708,7 @@ async function manipulatePlaylistTracks(op, id, trackIds) {
   const ids = [...new Set(trackIds.map(value => {
     const identity = trackIdentity(value);
     if (identity.program) throw fail("unsupported", "暂不支持将播客节目添加到歌曲歌单或从中移除");
+    if (identity.voice) throw fail("unsupported", "暂不支持将 DJ 语音添加到歌单");
     return String(Number(identity.audio));
   }))];
   if (!ids.length) return;
@@ -1765,7 +1858,7 @@ export async function savePlaylist({ id, on }) {
 // 只上报「开始播放」，让最近播放跟着更新；收听时长拿不到，因此不动排行计数。
 export async function played({ id }) {
   const identity = trackIdentity(id);
-  if (identity.program) return;
+  if (identity.program || identity.voice) return;
   const activeSession = currentSession();
   if (!activeSession.cookies.MUSIC_U) return;
   const generation = epoch;
@@ -1787,7 +1880,7 @@ export async function played({ id }) {
 // 只上报有效播放：播完，或听过整曲的八成；不足门槛的切歌只留 played 的开播记录。
 export async function stopped({ id, heard, duration, finished }) {
   const identity = trackIdentity(id);
-  if (identity.program) return;
+  if (identity.program || identity.voice) return;
   // 不足八成又没有播完的，不进入听歌排行。
   if (!finished && !(duration > 0 && heard >= duration * 4 / 5)) return;
   const activeSession = currentSession();
@@ -1871,7 +1964,10 @@ async function commentsFor(identity, offset) {
 }
 
 export async function comments({ trackId, offset = 0 }) {
-  return commentsFor(trackIdentity(trackId), offset);
+  const identity = trackIdentity(trackId);
+  // DJ 语音没有评论线程，直接给空页，不去请求无效的资源地址。
+  if (identity.voice) return { comments: [], total: 0, more: false };
+  return commentsFor(identity, offset);
 }
 
 export async function commentsOf({ kind, id, offset = 0 }) {
@@ -1881,6 +1977,7 @@ export async function commentsOf({ kind, id, offset = 0 }) {
 // 点赞沿用评论页的 web 会话与 csrf，发布评论走桌面接口。
 export async function likeComment({ trackId, kind, id, commentId, on }) {
   const identity = kind ? resourceIdentity(kind, id) : trackIdentity(trackId);
+  if (identity.voice) throw fail("unsupported", "DJ 语音没有评论");
   const comment = String(commentId ?? "");
   if (!/^\d+$/.test(comment) || Number(comment) <= 0) throw new Error("无效的评论 ID");
   const activeSession = currentSession();
@@ -1899,6 +1996,7 @@ export async function likeComment({ trackId, kind, id, commentId, on }) {
 
 export async function postComment({ trackId, kind, id, text }) {
   const identity = kind ? resourceIdentity(kind, id) : trackIdentity(trackId);
+  if (identity.voice) throw fail("unsupported", "DJ 语音没有评论");
   const content = String(text ?? "").trim();
   if (!content) throw new Error("评论内容不能为空");
   const activeSession = currentSession();
@@ -1975,7 +2073,7 @@ function lyricAnswer(desktop, translation) {
 
 export async function lyrics({ id }) {
   const identity = trackIdentity(id);
-  if (identity.program) return { lrc: "", translation: "" };
+  if (identity.program || identity.voice) return { lrc: "", translation: "" };
   const activeSession = currentSession();
   const generation = epoch;
   const params = { id: identity.audio, cp: false, tv: 0, lv: 0, rv: 0, kv: 0, yv: 0, ytv: 0, yrv: 0 };
@@ -2215,6 +2313,12 @@ async function externalStream(id, quality) {
 }
 
 export async function stream({ id, quality = "high" }) {
+  // 私人DJ 的语音是签名直链，不在歌曲版权库里，直接交给宿主。
+  if (/^aidj:/.test(String(id))) {
+    const voiceURL = aidjVoiceURL(id);
+    if (!voiceURL) throw fail("unavailable", "这段 DJ 语音已过期，请重新打开私人 DJ");
+    return { url: voiceURL, type: "mp3", quality: "standard", bitRate: 128000 };
+  }
   id = trackIdentity(id).audio;
   if (!id) throw fail("unavailable", "该播客节目没有可播放的音频");
   quality = cappedQuality(quality);
@@ -2402,6 +2506,14 @@ async function heartNext() {
 }
 
 export async function stationNext({ id }) {
+  // 私人DJ 是持续生成模式：每批混合歌曲和主持语音，宿主播到末尾会再来要下一批。
+  if (id === AIDJ_STATION) {
+    await requireAccount();
+    const { resources } = await aidjBatch();
+    const tracks = aidjTracks(resources);
+    if (!tracks.length) throw fail("unavailable", "私人 DJ暂时没有新的推荐，请稍后重试");
+    return tracks;
+  }
   if (id === "HEART") return heartNext();
   if (!["DEFAULT", "FAMILIAR", "EXPLORE"].includes(id)) throw fail("unsupported", "没有这个漫游模式");
   await requireAccount();

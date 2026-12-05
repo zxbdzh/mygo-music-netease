@@ -1826,8 +1826,50 @@ test("daily style and private DJ pages use the signed-in account", async () => {
   assert.deepEqual(daily.sections[0].tracks.map(track => track.id), ["7"]);
   const dj = await plugin.browse({ page: "aidj" });
   assert.equal(dj.title, "私人 DJ");
-  assert.equal(dj.sections[0].tracks.length, 1);
-  assert.equal(dj.sections[0].tracks[0].id, "9");
+  // 第一块是开始持续播放的站卡，第二块才预览本轮曲目。
+  assert.equal(dj.sections[0].stations[0].id, "AIDJ");
+  assert.equal(dj.sections[1].tracks.length, 1);
+  assert.equal(dj.sections[1].tracks[0].id, "9");
+});
+
+// 私人DJ 把主持语音按原顺序混排进曲目，直链只在登记过的会话里可播。
+test("private DJ voices play through their remembered direct URL", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const voiceURL = "http://aidj.music.126.net/20261206/voice.mp3";
+  const stamps = [];
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("aidj/content/rcmd/info")) {
+      const { data } = decode(init.body);
+      stamps.push(JSON.parse(data.extInfo).lastRequestTimestamp);
+      return response({ code: 200, data: { tagName: "午后", aiDjResources: [
+        { type: "song", value: { songData: { ...song(9), al: { id: 6, name: "Album", picUrl: "https://p1.music.126.net/9.jpg" } } } },
+        { type: "audio", value: { audioList: [{ audioId: "voice-1", audioUrl: voiceURL, duration: 9.5, validTime: 3600, textType: "乐评" }] } },
+        { type: "song", value: { songData: song(10) } },
+      ] } });
+    }
+    return response({ code: 200, songs: [song(9), song(10)], privileges: [] });
+  }, session);
+  const page = await plugin.browse({ page: "aidj" });
+  const tracks = page.sections[1].tracks;
+  assert.deepEqual(tracks.map(track => track.id), ["9", "aidj:voice-1", "10"]);
+  assert.equal(tracks[1].name, "私人 DJ·乐评");
+  assert.equal(tracks[1].duration, 9500);
+  // 语音没有自己的封面，借用相邻歌曲的专辑图。
+  assert.match(tracks[1].album.imageUrl, /9\.jpg/);
+
+  assert.equal((await plugin.stream({ id: "aidj:voice-1" })).url, "https://aidj.music.126.net/20261206/voice.mp3");
+
+  // 语音不是歌曲：喜欢状态、歌词和评论都直接给空，不去请求歌曲接口。
+  assert.deepEqual(await plugin.isLiked({ ids: ["aidj:voice-1"] }), { "aidj:voice-1": false });
+  assert.deepEqual(await plugin.lyrics({ id: "aidj:voice-1" }), { lrc: "", translation: "" });
+  assert.deepEqual(await plugin.comments({ trackId: "aidj:voice-1" }), { comments: [], total: 0, more: false });
+
+  // 站模式每批推进时间戳，宿主播完一批会继续拿到下一批。
+  const next = await plugin.stationNext({ id: "AIDJ" });
+  assert.deepEqual(next.map(track => track.id), ["9", "aidj:voice-1", "10"]);
+  assert.equal(stamps.length, 2);
+  assert.ok(stamps[1] > stamps[0]);
 });
 
 // 播客发现把推荐、热门、精选、分类和榜单放在同一页，重复播客只出现一次。
