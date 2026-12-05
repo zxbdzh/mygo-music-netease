@@ -146,6 +146,8 @@
 
 ### P1 · 值得接入（需要入口或交互设计，2–5 天）
 
+> 2026-12-05 批次 7 已在 0.6.1 落地：其他版本（同名搜索找翻唱/Live，宿主「其他版本」按钮可用；官方 copyright 接口只回原曲信息，没有候选列表）、首页圆形快捷入口（home 返回 circles:true 的 Links，宿主 Section 已加字段，渲染待前端）、每日风格推荐设置（读取 `/api/homepage/daily/song/config/get`，点击即写 `/api/homepage/daily/song/tag/save`）、DIFM 我的收藏与收藏/取消收藏（已用真实账号收藏再取消验证）。插播相似 `/song/simi/get` 按用户要求不做；首页 dragon ball 接口实测返回空数组，改为本地固定入口。
+
 > 2026-12-05 批次 6 已在 0.6.0 落地：每日风格推荐（eapi `/api/homepage/category/daily/song/list`，30 首并按已设置的风格显示副标题）、私人 DJ（eapi `/api/aidj/content/rcmd/info`，只取歌曲资源，主持语音跳过）、DIFM 频道（`/api/dj/difm/all/style/channel` 与 `/api/dj/difm/playing/tracks/list`），DIFM 曲目取流时按频道重新拿带签名直链。音乐日历实测只返回演出（CONCERT）事件、与日期无关，暂不接入；收藏/取消收藏频道属于写操作，未做。
 
 > 2026-12-05 批次 5 已在 0.5.6 落地：历史日推改为本地留档。登录后打开「发现音乐」或「每日推荐」会把当天推荐写入插件存储（`dailyHistory`，最多 120 天），历史页合并本地日期与官方日期，详情优先读本地，没有黑胶也能回看；官方接口失败静默跳过。
