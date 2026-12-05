@@ -1130,16 +1130,6 @@ export async function home() {
   return {
     title: "发现音乐", subtitle: "网易云音乐 · 发现喜欢的音乐",
     sections: [
-      { title: "快捷入口", circles: true, links: [
-        { title: "每日推荐", page: "daily", imageUrl: discoveryCover(0) },
-        { title: "排行榜", page: "charts" },
-        { title: "歌单广场", page: "plaza" },
-        { title: "新歌速递", page: "topsongs:0" },
-        { title: "歌手", page: "artists:-1:-1:0" },
-        { title: "曲风", page: "styles" },
-        { title: "DIFM 电台", page: "difm" },
-        { title: "热搜", page: "hotsearch" },
-      ] },
       { title: "我的音乐", links: [
         { title: "最近一周", subtitle: "听歌排行", page: "record:week" },
         { title: "所有时间", subtitle: "听歌排行", page: "record:all" },
