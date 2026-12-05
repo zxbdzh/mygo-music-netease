@@ -1694,6 +1694,34 @@ test("new song express maps areas and inline privileges", async () => {
   assert.equal(page.sections[1].tracks[0].unavailable, false);
 });
 
+// 曲风浏览先列一级/二级标签，点进去看该曲风的四类内容。
+test("style browsing lists tags and opens a style", async () => {
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("tag/list/get")) return response({ code: 200, data: [
+      { tagId: 1000, tagName: "流行", childrenTags: [{ tagId: 1001, tagName: "华语流行" }] },
+      { tagId: 2000, tagName: "摇滚" },
+    ] });
+    if (url.includes("style-tag/home/head")) return response({ code: 200, data: { name: "流行", desc: "流行描述" } });
+    if (url.includes("style-tag/home/song")) return response({ code: 200, data: { songs: [song(1)] } });
+    if (url.includes("style-tag/home/album")) return response({ code: 200, data: { albums: [{ id: 6, name: "B" }] } });
+    if (url.includes("style-tag/home/playlist")) return response({ code: 200, data: { playlist: [{ id: 9, name: "C" }] } });
+    if (url.includes("style-tag/home/artist")) return response({ code: 200, data: { artists: [{ id: 5, name: "A" }] } });
+    const { path, data } = decode(init.body);
+    assert.equal(path, "/api/v3/song/detail");
+    assert.deepEqual(data.c, JSON.stringify([{ id: 1 }]));
+    return response({ code: 200, songs: [song(1)], privileges: [] });
+  });
+  const page = await plugin.browse({ page: "styles" });
+  assert.equal(page.title, "曲风浏览");
+  assert.deepEqual(page.sections[0].links.map(link => link.page), ["style:1001"]);
+  assert.deepEqual(page.sections[1].links.map(link => link.title), ["摇滚"]);
+  const style = await plugin.browse({ page: "style:1000" });
+  assert.equal(style.title, "流行");
+  assert.equal(style.description, "流行描述");
+  assert.deepEqual(style.sections.map(section => section.title), ["歌曲", "专辑", "歌单", "歌手"]);
+  assert.equal(style.sections[0].tracks[0].id, "1");
+});
+
 test("playlist import creates once, reports status and links the imported playlist", async () => {
   let created = 0;
   const { plugin } = await setup(async (url, init) => {

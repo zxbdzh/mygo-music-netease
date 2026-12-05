@@ -718,6 +718,42 @@ async function topSongsPage(area) {
   };
 }
 
+// 曲风浏览：一级曲风下挂二级曲风，点进去看这个曲风的歌、专辑、歌单和歌手。
+async function stylesPage() {
+  const data = await request("/api/tag/list/get");
+  const tags = Array.isArray(data.data) ? data.data : [];
+  if (!tags.length) throw new Error("网易云未返回曲风列表");
+  const sections = tags.map(tag => ({
+    title: tag.tagName || "曲风",
+    // 没有二级标签时直接把自己作为入口。
+    links: (tag.childrenTags?.length ? tag.childrenTags : [tag])
+      .map(child => ({ title: child.tagName, page: `style:${child.tagId}` })),
+  }));
+  return { title: "曲风浏览", subtitle: "按曲风找歌、专辑、歌单和歌手", sections };
+}
+
+async function stylePage(tagId) {
+  if (!/^\d+$/.test(tagId)) throw fail("unsupported", "没有这个页面");
+  // 四个列表各自独立，任一为空不影响其他区块。
+  const [head, songs, albums, playlists, artists] = await Promise.all([
+    request("/api/style-tag/home/head", { tagId }),
+    request("/api/style-tag/home/song", { tagId, size: PAGE_SIZE, cursor: 0, sort: 0 }),
+    request("/api/style-tag/home/album", { tagId, size: PAGE_SIZE, cursor: 0, sort: 0 }),
+    request("/api/style-tag/home/playlist", { tagId, size: PAGE_SIZE, cursor: 0, sort: 0 }),
+    request("/api/style-tag/home/artist", { tagId, size: PAGE_SIZE, cursor: 0, sort: 0 }),
+  ]);
+  const info = head.data || {};
+  const songsList = songs.data?.songs || [];
+  const tracks = (await songDetails(songsList.map(item => item.id), songsList)).map(toTrack);
+  const sections = [];
+  if (tracks.length) sections.push({ title: "歌曲", tracks });
+  if (albums.data?.albums?.length) sections.push({ title: "专辑", albums: albums.data.albums.map(toAlbum) });
+  if (playlists.data?.playlist?.length) sections.push({ title: "歌单", playlists: playlists.data.playlist.map(toPlaylist) });
+  if (artists.data?.artists?.length) sections.push({ title: "歌手", artists: artists.data.artists.map(toArtist) });
+  if (!sections.length) sections.push({ empty: "这个曲风暂时没有内容" });
+  return { title: info.name || "曲风", description: info.desc || "", sections };
+}
+
 // 导入内容优先用页面输入，旧版宿主没有输入行时退回插件设置。
 // 页面只负责建任务、查状态，避免打开时无声地重复建任务，同一段内容只建一次。
 async function importPage(page, text) {
@@ -801,6 +837,7 @@ export async function home() {
         { title: "精品歌单", subtitle: "编辑精选歌单", page: "highquality:全部:0" },
         { title: "新歌速递", subtitle: "按地区看最新发行的歌", page: "topsongs:0" },
         { title: "歌手分类", subtitle: "按地区和类型找歌手", page: "artists:-1:-1:0" },
+        { title: "曲风浏览", subtitle: "按曲风找歌、专辑和歌单", page: "styles" },
         { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },
         { title: "历史日推", subtitle: "回看往期每日推荐", page: "daily-history" },
       ] },
@@ -895,6 +932,8 @@ export async function browse({ page }) {
     return artistListPage(rawArea || "-1", rawType || "-1", pageOffset(Number(rawOffset)));
   }
   if (page.startsWith("topsongs:")) return topSongsPage(page.split(":")[1] || "0");
+  if (page === "styles") return stylesPage();
+  if (page.startsWith("style:")) return stylePage(page.slice("style:".length));
   if (page.startsWith("import:input:")) return importPage(page, queryValue(page.slice("import:input:".length)));
   if (page === "import" || page.startsWith("import:")) return importPage(page);
   if (page.startsWith("imported:")) {
