@@ -6,6 +6,8 @@
 - 结果：隔离修复index.js中响应已完成、外层调用尚未恢复时退出登录仍返回旧音源的竞态；所有共享请求等待者返回前检查epoch。index.test.mjs增加完成时退出和共享失败清理回归，14项相关检查通过；真实moejs合成回归原版失败、修复版通过。没有真实网络或账号操作，不涉及UA/风控，不声称修复460。
 - 发布：准备v0.1.13；只含独立竞态修复，PR26不包含在内。
 
+- [x] 2026-12-05 · Claude Code（Codeg / Windows）· 听歌足迹页上线：eapi 真实路径为 `/api/content/activity/listen/data/*`，接入总收听时长（total）、今日收听（today/song/play/rank）、本周/本月时长与每日分布（realtime/report）、本月歌曲排行（song/play/rank）、年度足迹（year/report），以及最近一份有内容的周报（report，type=week，向前找 7/14/21/28 天）。页面用宿主新增的 `stats`/`bars` 渲染（桌面助手并行实现），导航加入口「听歌足迹」。真实登录态验证：累计 8 小时 49 分、今日 4 首、本周 7 天分布、年度 9 年、11 月 8–14 日周报。版本 0.6.11，112 项测试通过。
+
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 按用户要求删掉首页「为你推荐」里的私人DJ 入口：该入口已并入漫游站，首页推荐改为 5 张卡（`columns: 5`），不再为它请求一次列表拿封面。版本 0.6.10，110 项测试通过，已安装本机。
 
 - [x] 2026-12-05 · Claude Code（Codeg / Windows）· 私人DJ 补上主持语音并改成持续生成模式：`/api/aidj/content/rcmd/info` 的 `type=audio` 条目映射成 `aidj:<audioId>` 曲目（时长转毫秒，封面借相邻歌曲），直链按 audioId 记入 `aidjVoices` 存储（按 validTime 过期、最多 200 条），`stream` 直接返回该直链；语音不参与喜欢、歌词、评论、歌单和播放上报。新增 `AIDJ` 站，`stationNext` 每批推进 `lastRequestTimestamp` 取下一批，页面顶部放站卡开始连续播放，漫游页切换器也加入私人DJ（宿主上限 4→5）。真实登录态验证：页面 3 首、下一批 5 条（2 段语音 + 3 首）、语音直链 HEAD 200、歌曲正常取流、首页封面正常。版本 0.6.9，110 项测试通过，已安装本机。

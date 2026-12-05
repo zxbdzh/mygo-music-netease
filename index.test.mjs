@@ -1878,6 +1878,85 @@ test("private DJ voices play through their remembered direct URL", async () => {
   assert.ok(stamps[1] > stamps[0]);
 });
 
+// 听歌足迹把总时长、今日、周/月分布、排行、年度和最近周报放在一页。
+test("listening footprint maps totals, ranks, years and the latest report", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const detailSong = id => ({ ...song(id), al: { id: 6, name: "Album", picUrl: `https://p1.music.126.net/${id}.jpg` } });
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("song/detail")) {
+      const { data } = decode(init.body);
+      return response({ code: 200, songs: JSON.parse(data.c).map(item => detailSong(item.id)), privileges: [] });
+    }
+    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600000 } });
+    if (url.includes("listen/data/today/song/play/rank")) return response({ code: 200, data: { songDTOs: [
+      { songId: 9, songName: "Song 9", artists: [{ artistId: 5, artistName: "Artist" }], picUrl: "https://p1.music.126.net/9.jpg" },
+    ] } });
+    if (url.includes("listen/data/song/play/rank")) return response({ code: 200, data: {
+      type: "month", songItems: [
+        { songId: 10, songName: "Song 10", albumName: "Album", playCount: 12, artists: [{ artistId: 5, artistName: "Artist" }] },
+      ],
+    } });
+    if (url.includes("listen/data/realtime/report")) {
+      const { data } = decode(init.body);
+      const days = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"]
+        .map((period, index) => ({ period, duration: index === 6 ? 60 : 0 }));
+      return response({ code: 200, data: { type: data.type, listenTimeDistributionBlock: {
+        playDuration: data.type === "week" ? 120 : 300,
+        listenDays: data.type === "week" ? 2 : 3,
+        durationDetails: days,
+      } } });
+    }
+    if (url.includes("listen/data/year/report")) return response({ code: 200, data: {
+      displayYear: 2025, yearItems: [{ year: 2025, playNum: 100, playDuration: 3600000 }],
+    } });
+    if (url.includes("listen/data/report")) {
+      const { data } = decode(init.body);
+      const days = Math.round((Date.now() - data.endTime) / 86400000);
+      // 只有两周前那份报告有内容，其余周返回空的块结构。
+      const report = days === 21 ? {
+        type: "week", startTime: data.endTime - 7 * 86400000, endTime: data.endTime,
+        listenTimeBlock: {
+          sections: [
+            { type: "totalPlayWeek", field: "本周共听", valueA: "30", textB: "生活需要音乐" },
+            { type: "maxPlayWeek", field: "听歌最久", valueA: data.endTime, textB: "共收听30分钟" },
+          ],
+          circleTimePeriodDurations: [{ period: "afternoon", duration: 20 }],
+        },
+        topSongBlock: { sections: [{ field: "最多收听", songName: "Song 10", artists: [{ artistName: "Artist" }] }] },
+      } : { type: "week", startTime: data.endTime - 7 * 86400000, endTime: data.endTime };
+      return response({ code: 200, data: report });
+    }
+    return response({ code: 200, result: [] });
+  }, session);
+  const page = await plugin.browse({ page: "listen" });
+  assert.equal(page.title, "听歌足迹");
+  assert.match(page.subtitle, /1 小时/);
+  const titles = page.sections.map(section => section.title);
+  for (const title of ["总收听", "今日收听", "本周分布", "本月分布", "本月排行", "年度足迹"]) {
+    assert.ok(titles.includes(title), `missing ${title}`);
+  }
+  const total = page.sections.find(section => section.title === "总收听");
+  assert.equal(total.stats[0].value, "1 小时");
+  assert.equal(page.sections.find(section => section.title === "今日收听").tracks[0].id, "9");
+  assert.equal(page.sections.find(section => section.title === "本月排行").tracks[0].playCount, 12);
+  assert.equal(page.sections.find(section => section.title === "年度足迹").bars[0].label, "2025");
+  const report = page.sections.find(section => section.title.startsWith("最近报告"));
+  assert.ok(report, "the latest non-empty weekly report is shown");
+  assert.ok(report.stats.some(stat => stat.label === "本周共听" && stat.value === "30 分钟"));
+  assert.ok(report.stats.some(stat => stat.label === "最多收听" && stat.value === "Song 10"));
+  assert.ok(report.bars.some(bar => bar.label === "下午" && bar.value === 20));
+});
+
+// 未登录时听歌足迹要求先登录，不去请求统计接口。
+test("listening footprint needs a signed-in account", async () => {
+  const { plugin } = await setup(async url => {
+    if (url.includes("listen/data")) throw new Error("should not request listening data");
+    return response({ code: 200, result: [] });
+  });
+  await assert.rejects(plugin.browse({ page: "listen" }), { code: "signIn" });
+});
+
 // 播客发现把推荐、热门、精选、分类和榜单放在同一页，重复播客只出现一次。
 test("podcast discovery, categories and charts map to shows", async () => {
   const radio = (id, name) => ({ id, name, picUrl: `http://p1.music.126.net/${id}.jpg`, programCount: 3, subed: false, dj: { nickname: "DJ" } });

@@ -995,6 +995,154 @@ async function privateDjPage() {
   };
 }
 
+const LISTEN_API = "/api/content/activity/listen/data";
+// 时段代码由接口定义，顺序固定，页面按这个顺序显示分布。
+const LISTEN_PERIOD_NAMES = {
+  early_morning: "清晨", morning: "上午", noon: "中午",
+  afternoon: "下午", night: "夜晚", deep_night: "深夜",
+};
+
+// 听歌数据里时长单位不统一：总时长和年度是毫秒，实时报告是秒。
+function listenDuration(ms) {
+  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
+}
+
+function listenDayLabel(period) {
+  const date = new Date(`${period}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? String(period || "") : `周${"日一二三四五六"[date.getDay()]}`;
+}
+
+function listenDate(ms) {
+  const date = new Date(Number(ms));
+  return Number.isNaN(date.getTime()) ? "" : `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+// 今日和排行接口只给歌曲摘要，用一次详情请求补齐时长与封面；
+// 详情失败时退回摘要，页面仍然能播。
+function listenTrack(item, detail) {
+  const playCount = Number(item.playCount) || 0;
+  if (detail) return { ...toTrack(detail), playCount };
+  return {
+    id: String(item.songId), name: item.songName || "",
+    artists: (item.artists || []).map(artist => ({ id: String(artist.artistId || ""), name: artist.artistName || "" })),
+    album: { id: "", name: item.albumName || "", imageUrl: artworkURL(item.picUrl) },
+    duration: 0, unavailable: false, playCount,
+  };
+}
+
+function listenBars(details) {
+  return (details || []).map(day => {
+    const seconds = Number(day.duration) || 0;
+    return { label: listenDayLabel(day.period), value: seconds, text: listenDuration(seconds * 1000) };
+  });
+}
+
+async function listenPage() {
+  await requireAccount();
+  const now = Date.now();
+  // 报告只给已结束的周期，最近几周未必有内容：并行取四周，选最近的一份。
+  const reports = [7, 14, 21, 28].map(days =>
+    eapi(`${LISTEN_API}/report`, { type: "week", endTime: now - days * 86400000 }, { keepSession: true }).catch(() => null));
+  const optional = promise => promise.catch(error => {
+    if (error.code === "signIn") throw error;
+    return null;
+  });
+  const [total, today, week, month, rank, year] = await Promise.all([
+    optional(eapi(`${LISTEN_API}/total`, {}, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/today/song/play/rank`, {}, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/realtime/report`, { type: "week" }, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/realtime/report`, { type: "month" }, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/song/play/rank`, { type: "month" }, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/year/report`, {}, { keepSession: true })),
+  ]);
+  const weekBlock = week?.data?.listenTimeDistributionBlock;
+  const monthBlock = month?.data?.listenTimeDistributionBlock;
+  const weekDays = weekBlock?.durationDetails || [];
+  const monthDays = monthBlock?.durationDetails || [];
+  const todaySeconds = Number(weekDays.find(day => day.period === localDateKey())?.duration) || 0;
+  const totalDuration = Number(total?.data?.totalDuration) || 0;
+
+  const todayItems = today?.data?.songDTOs || [];
+  const rankItems = rank?.data?.songItems || [];
+  const ids = [...new Set([...todayItems, ...rankItems].map(item => String(item.songId || ""))
+    .filter(id => /^\d+$/.test(id)))];
+  const details = ids.length ? await songDetails(ids, [], { keepSession: true }).catch(() => []) : [];
+  const detailOf = new Map(details.map(track => [String(track.id), track]));
+  const todayTracks = todayItems.filter(item => item?.songId)
+    .map(item => listenTrack(item, detailOf.get(String(item.songId))));
+  const rankTracks = rankItems.filter(item => item?.songId)
+    .map(item => listenTrack(item, detailOf.get(String(item.songId))));
+  const years = year?.data?.yearItems || [];
+
+  // 周报各块并非每周都有，取最近一份真正带内容的报告。
+  const report = (await Promise.all(reports)).map(r => r?.data).find(data => data &&
+    (data.listenTimeBlock || data.listenTimeDistributionBlock || data.topSongBlock ||
+      data.topArtistBlock || data.topStyleBlock || data.topLanguageBlock));
+
+  const sections = [{
+    title: "总收听",
+    stats: [
+      { label: "累计", value: listenDuration(totalDuration) },
+      { label: "今天", value: listenDuration(todaySeconds * 1000) },
+      { label: "本周", value: listenDuration(Number(weekBlock?.playDuration) * 1000), hint: `听了 ${Number(weekBlock?.listenDays) || 0} 天` },
+      { label: "本月", value: listenDuration(Number(monthBlock?.playDuration) * 1000), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
+    ],
+  }];
+  if (todayTracks.length) sections.push({ title: "今日收听", tracks: todayTracks });
+  if (weekDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本周分布", bars: listenBars(weekDays) });
+  if (monthDays.some(day => Number(day.duration) > 0)) sections.push({ title: "本月分布", bars: listenBars(monthDays) });
+  if (rankTracks.length) sections.push({ title: "本月排行", tracks: rankTracks });
+  if (years.length) {
+    sections.push({
+      title: "年度足迹",
+      bars: years.map(item => ({
+        label: String(item.year || ""), value: Number(item.playNum) || 0,
+        text: `${Number(item.playNum) || 0} 次 · ${listenDuration(item.playDuration)}`,
+      })),
+    });
+  }
+  if (report) {
+    const stats = [];
+    for (const item of report.listenTimeBlock?.sections || []) {
+      if (item.type === "totalPlayWeek") {
+        stats.push({ label: item.field || "本周共听", value: `${item.valueA || "0"} 分钟`, hint: item.textB || "" });
+      } else if (item.type === "maxPlayWeek" || item.type === "maxBpm") {
+        stats.push({ label: item.field || "本周", value: item.textB || "", hint: listenDate(item.valueA) });
+      }
+    }
+    const topSong = report.topSongBlock?.sections?.[0];
+    if (topSong?.songName) {
+      stats.push({
+        label: topSong.field || "最爱歌曲", value: topSong.songName,
+        hint: (topSong.artists || []).map(artist => artist.artistName).filter(Boolean).join(" / "),
+      });
+    }
+    const topArtist = report.topArtistBlock?.sections?.[0];
+    if (topArtist?.artistName) stats.push({ label: topArtist.field || "最爱歌手", value: topArtist.artistName });
+    if (report.topStyleBlock?.genreName) stats.push({ label: "最爱风格", value: report.topStyleBlock.genreName });
+    // 时段分布的 duration 以分钟计。
+    const periodBars = (report.listenTimeBlock?.circleTimePeriodDurations || []).map(item => ({
+      label: LISTEN_PERIOD_NAMES[item.period] || item.period,
+      value: Number(item.duration) || 0,
+      text: `${Number(item.duration) || 0} 分钟`,
+    }));
+    const from = listenDate(report.startTime), to = listenDate(report.endTime);
+    sections.push({
+      title: from && to ? `最近报告 · ${from}–${to}` : "最近报告",
+      stats: stats.length ? stats : undefined,
+      bars: periodBars.length ? periodBars : undefined,
+      empty: "这周还没有生成报告",
+    });
+  }
+  return { title: "听歌足迹", subtitle: `累计收听 ${listenDuration(totalDuration)}`, sections };
+}
+
 // 播客发现：推荐、热门、精选、分类和榜单入口放在同一页；
 // 单块接口失败只少一块，不影响其他入口。
 async function podcastPage() {
@@ -1445,6 +1593,7 @@ export async function browse({ page }) {
     return styleConfigSave(categoryId, tagId);
   }
   if (page === "aidj") return privateDjPage();
+  if (page === "listen") return listenPage();
   if (page === "podcasts") return podcastPage();
   if (page.startsWith("podcast-category:")) return podcastCategoryPage(page.slice("podcast-category:".length));
   if (page.startsWith("podcast-chart:")) return podcastChartPage(page.slice("podcast-chart:".length));
