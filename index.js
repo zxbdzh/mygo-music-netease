@@ -2387,7 +2387,7 @@ async function loadStream(id, quality, generation) {
 // The host asks stationNext again as the queue runs out. These modes are
 // NetEase's own recommendations, not a shuffle of the current local list.
 function stationList() {
-  return [
+  const stations = [
     { id: "DEFAULT", name: "私人漫游", description: "随心听，持续推荐你可能喜欢的歌曲" },
     { id: "FAMILIAR", name: "熟悉的歌", description: "回到熟悉的旋律" },
     { id: "EXPLORE", name: "新发现", description: "探索还没听过的音乐" },
@@ -2400,6 +2400,14 @@ function stationList() {
     description: `${station.description}。需在网易云 App 中开启「个性化服务」。`,
     imageUrl: discoveryCover(index + 3),
   }));
+  // 私人DJ 走自己的推荐接口，不依赖上面四个漫游电台的个性化开关；
+  // 放在最后，避免改变默认点「开始」时进入的电台。
+  stations.push({
+    id: AIDJ_STATION, name: AIDJ_NAME,
+    description: "按你的口味连续推荐，DJ 会穿插讲解",
+    imageUrl: discoveryCover(0),
+  });
+  return stations;
 }
 
 export async function stations() {

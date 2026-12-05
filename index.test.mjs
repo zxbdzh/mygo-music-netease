@@ -387,8 +387,10 @@ test("guests can discover entries but private recommendations ask for sign-in", 
     assert.ok(pages.includes(page), `home should link ${page}`);
   }
   const stations = await plugin.stations();
-  assert.equal(stations.length, 4);
-  assert.ok(stations.every(station => station.description.includes("个性化服务")));
+  // 四个漫游电台加私人DJ；私人DJ 不依赖个性化开关，放最后。
+  assert.equal(stations.length, 5);
+  assert.equal(stations.at(-1).id, "AIDJ");
+  assert.ok(stations.slice(0, 4).every(station => station.description.includes("个性化服务")));
   for (const page of ["daily", "radar", "recommendations"]) await assert.rejects(plugin.browse({ page }), { code: "signIn" });
   await assert.rejects(plugin.stationNext({ id: "DEFAULT" }), { code: "signIn" });
   assert.equal(calls, 1);
