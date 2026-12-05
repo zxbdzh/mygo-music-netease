@@ -68,6 +68,9 @@ function secureURL(value) {
   return typeof value === "string" ? value.replace(/^http:\/\//, "https://") : "";
 }
 
+// 网易在专辑无封面时返回的占位图标识；命中时不当作专辑封面。
+const DEFAULT_ALBUM_ART = "UeTuwE7pvjBpypWLudqukA";
+
 // MyGo Music 0.1.20+ replaces {size} (including URL-encoded braces) with the
 // pixels needed by each view. Ask NetEase's image CDN to resize before the
 // download, instead of fetching and decoding an original for a small row.
@@ -239,8 +242,11 @@ function toArtist(artist = {}) {
 
 function toAlbum(album = {}) {
   const date = Number(album.publishTime);
+  // 网易在专辑无封面时返回这张灰色音符占位图；留空交给宿主画占位，
+  // 避免把占位图当成专辑封面显示。
+  const picture = album.picUrl?.includes(DEFAULT_ALBUM_ART) ? "" : album.picUrl;
   return {
-    id: String(album.id || ""), name: album.name || "", imageUrl: artworkURL(album.picUrl),
+    id: String(album.id || ""), name: album.name || "", imageUrl: artworkURL(picture),
     artists: (album.artists || (album.artist ? [album.artist] : [])).map(toArtist),
     released: date > 0 ? new Date(date).toISOString().slice(0, 10) : "",
   };
@@ -953,6 +959,8 @@ export async function home() {
         { title: "歌单广场", subtitle: "按分类和热度找歌单", page: "plaza" },
         { title: "精品歌单", subtitle: "编辑精选歌单", page: "highquality:全部:0" },
         { title: "新歌速递", subtitle: "按地区看最新发行的歌", page: "topsongs:0" },
+      ] },
+      { title: "更多", links: [
         { title: "歌手分类", subtitle: "按地区和类型找歌手", page: "artists:-1:-1:0" },
         { title: "曲风浏览", subtitle: "按曲风找歌、专辑和歌单", page: "styles" },
         { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },

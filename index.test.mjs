@@ -379,6 +379,9 @@ test("guests can discover entries but private recommendations ask for sign-in", 
   const { plugin } = await setup(async () => { calls++; return response({ code: 200, result: [] }); });
   const home = await plugin.home();
   assert.ok(home.sections.some(section => section.links?.some(link => link.page === "daily")));
+  // 入口拆成两组，单组最多五个，避免一行挤满。
+  assert.equal(home.sections.find(section => section.title === "发现").links.length, 5);
+  assert.ok(home.sections.find(section => section.title === "更多").links.length > 0);
   const pages = home.sections.flatMap(section => section.links?.map(link => link.page) || []);
   for (const page of ["import", "newsongs", "newreleases", "albums:ALL:0", "plaza", "highquality:全部:0"]) {
     assert.ok(pages.includes(page), `home should link ${page}`);
@@ -1703,7 +1706,11 @@ test("new song express maps areas and inline privileges", async () => {
     assert.equal(new URL(url).searchParams.get("areaId"), "96");
     return response({ code: 200, data: [{
       id: 2, name: "Song 2", duration: 180000,
-      artists: [{ id: 5, name: "A" }], album: { id: 6, name: "B" },
+      artists: [{ id: 5, name: "A" }], album: { id: 6, name: "B", picUrl: "http://p1.music.126.net/UeTuwE7pvjBpypWLudqukA==/1.jpg" },
+      privilege: { st: 0, pl: 320000 },
+    }, {
+      id: 3, name: "Song 3", duration: 180000,
+      artists: [{ id: 5, name: "A" }], album: { id: 7, name: "C", picUrl: "http://p1.music.126.net/abc==/2.jpg" },
       privilege: { st: 0, pl: 320000 },
     }] });
   });
@@ -1712,6 +1719,9 @@ test("new song express maps areas and inline privileges", async () => {
   assert.equal(page.sections[0].filters.find(link => link.active).page, "topsongs:96");
   assert.equal(page.sections[1].tracks[0].id, "2");
   assert.equal(page.sections[1].tracks[0].unavailable, false);
+  // 网易的默认占位封面留空，真实封面仍按尺寸模板请求。
+  assert.equal(page.sections[1].tracks[0].album.imageUrl, "");
+  assert.match(page.sections[1].tracks[1].album.imageUrl, /^https:\/\/p1\.music\.126\.net\/abc==\/2\.jpg\?param=.*size.*y/);
 });
 
 // 曲风浏览先列一级/二级标签，点进去看该曲风的四类内容。
