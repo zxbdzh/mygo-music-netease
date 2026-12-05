@@ -1136,7 +1136,8 @@ export async function home() {
         { title: "音乐云盘", subtitle: "我的云盘歌曲", page: "cloud:0" },
         { title: "歌单导入", subtitle: "从文字或分享链接导入", page: "import" },
       ] },
-      { title: "为你推荐", links: [
+      // 6 个入口固定一行，宿主按此列数压缩卡片宽度。
+      { title: "为你推荐", columns: 6, links: [
         { title: "每日推荐", subtitle: "每天更新，为你推荐好音乐", page: "daily", imageUrl: discoveryCover(0) },
         { title: "私人雷达", subtitle: "发现属于你的音乐", page: "radar", imageUrl: discoveryCover(1) },
         { title: "私人 DJ", subtitle: "按你的口味连续推荐", page: "aidj" },
