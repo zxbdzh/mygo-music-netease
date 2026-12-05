@@ -1488,7 +1488,6 @@ export async function home() {
         { title: "热搜榜", subtitle: "今天大家在搜什么", page: "hotsearch" },
         { title: "历史日推", subtitle: "回看往期每日推荐", page: "daily-history" },
       ] },
-      { title: "私人漫游", stations: stationList() },
       recommendations,
     ],
   };
