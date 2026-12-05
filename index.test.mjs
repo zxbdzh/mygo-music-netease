@@ -1624,3 +1624,26 @@ test("playlist import creates once, reports status and links the imported playli
   await plugin.browse({ page: "import:refresh:1" });
   assert.equal(created, 1);
 });
+
+// High-quality playlists offer tag links and keep the lasttime cursor, and a
+// failing tag request must not hide the playlists.
+test("high quality page keeps genre links and the lasttime cursor", async () => {
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("highquality/tags")) return response({ code: 200, tags: [{ name: "华语" }, { name: "摇滚" }] });
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("cat"), "华语");
+    assert.equal(query.get("lasttime"), "500");
+    return response({ code: 200, more: true, lasttime: 300, playlists: [{ id: 9, name: "List", coverImgUrl: "", trackCount: 3 }] });
+  });
+  const page = await plugin.browse({ page: "highquality:华语:500" });
+  assert.deepEqual(page.sections[0].links.map(link => link.page), ["highquality:%E5%8D%8E%E8%AF%AD:0", "highquality:%E6%91%87%E6%BB%9A:0"]);
+  assert.equal(page.sections[1].playlists[0].id, "9");
+  assert.equal(page.sections[1].morePage, "highquality:%E5%8D%8E%E8%AF%AD:300");
+
+  const fallback = await setup(async (url) => {
+    if (url.includes("highquality/tags")) throw new Error("network down");
+    return response({ code: 200, more: false, playlists: [{ id: 9, name: "List", coverImgUrl: "", trackCount: 3 }] });
+  });
+  const plain = await fallback.plugin.browse({ page: "highquality:全部:0" });
+  assert.equal(plain.sections[1].playlists[0].id, "9");
+});

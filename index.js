@@ -541,11 +541,20 @@ async function plazaCategoriesPage() {
 }
 
 async function highQualityPage(cat, lasttime) {
-  const data = await request("/api/playlist/highquality/list", { cat, limit: PAGE_SIZE, lasttime, total: "true" });
+  // 标签接口失败时只影响分类入口，不该拖垮歌单列表。
+  const [data, tags] = await Promise.all([
+    request("/api/playlist/highquality/list", { cat, limit: PAGE_SIZE, lasttime, total: "true" }),
+    request("/api/playlist/highquality/tags").catch(() => ({})),
+  ]);
   if (!Array.isArray(data.playlists)) throw new Error("网易云未返回有效的精品歌单");
   const playlists = data.playlists.map(toPlaylist);
   const more = data.more && data.lasttime ? `highquality:${pageName(cat)}:${data.lasttime}` : "";
-  return { title: `精品歌单 · ${cat}`, sections: [{ playlists, empty: "暂时没有精品歌单", morePage: more }] };
+  const sections = [{
+    title: "精品分类",
+    links: (tags.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 16)
+      .map(name => ({ title: name, page: `highquality:${pageName(name)}:0`, subtitle: name === cat ? "当前" : "" })),
+  }, { playlists, empty: "暂时没有精品歌单", morePage: more }];
+  return { title: `精品歌单 · ${cat}`, sections };
 }
 
 async function newSongsPage() {
