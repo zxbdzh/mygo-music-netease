@@ -50,3 +50,269 @@
 - [x] 2026-11-12 11:08 UTC · Codex（ChatGPT 委派 / Mac mini）· v0.1.11在c82696f主线整合云盘分页入口、周/总榜及热评前置去重分页，并包含已合并逐字歌词/封面/漫游提示和v0.1.9–10修复。修改index.js/index.test.mjs/plugin.json/README；42项插件检查、moejs新页面/评论/歌词回退/喜欢播客检查、6项现有宿主自动界面测试通过。最终候选真实只读云盘两页60首、周22/总100、逐字475字/普通LRC回退、评论两页60唯一；此前相同取流函数云盘M4A原生解码及seek通过。用户桌面未目视验收，账号及本地插件未改；不声称修复460/重启红心或实现听歌次数列/时长上报。
 
 - [x] 2026-11-12 11:16 UTC · Codex（ChatGPT 委派 / Mac mini）· #20真实小页复现offset0/5/10返回相同5条且hasMore=true，GET与POST相同。index.js 增加仅停滞时有界扩大首页恢复：真实limit10=>10、20=>13且hasMore=false，返回13唯一，登录文件未改。专项原版失败/修复通过，持续截断仍报错、上限2000；原分页及实际moejs列表/喜欢检查通过。v0.1.12仅此修复。最新上游0.1.24仅设置控件等变化，无新增队列/批量下载/时长回调；#19无新反馈，不操作代理。
+
+## 网易云 API 接入清单（2026-12-05）
+
+- 来源：[api-enhanced 在线文档](https://docs-neteasecloudmusicapi.focalors.ltd/#/)，共 410 个 `###` 接口条目；`####` 子条目与重复旧版未重复计入。
+- 对照：本机插件 `netease` 0.4.2（源码仓库当前 0.4.1），已用约 30 个私有 `/api/...` 接口。
+- 统计：已接/等价 56；P0 15；P1 66；P2 73；P3 200。P0 约 1–3 天/项组，P1 约 2–5 天/项组。
+- 播放上报已实现：`played` 发 `startplay`，`stopped` 在播完或 ≥80% 时发 `play`，走 eapi 客户端日志；`/scrobble` 视为等价，不重复接。
+- 用法：按 P0 → P1 顺序做；P2 等宿主能力；P3 只记录，不做。接口均为非官方，参数以文档当前版本为准。
+
+- [x] 2026-12-05 · Claude Code（Codeg / Windows）· 对照 api-enhanced 410 个接口与插件 0.4.2，生成完整接入清单，写入本文件供后续实现。未改插件代码，未联网请求接口。
+
+### 已接入或等价（不再列入待办）
+
+| 接口 | 名称 | 落地说明 |
+| --- | --- | --- |
+| `/login/status` | 登录状态 |  |
+| `/user/account` | 获取账号信息 |  |
+| `/user/playlist` | 获取用户歌单 |  |
+| `/playlist/name/update` | 更新歌单名 |  |
+| `/song/order/update` | 调整歌曲顺序 |  |
+| `/user/record` | 获取用户播放记录 |  |
+| `/playmode/intelligence/list` | 心动模式/智能播放 |  |
+| `/artist/sub` | 收藏/取消收藏歌手 |  |
+| `/artist/top/song` | 歌手热门 50 首歌曲 |  |
+| `/artist/songs` | 歌手全部歌曲 |  |
+| `/artist/sublist` | 收藏的歌手列表 |  |
+| `/playlist/detail` | 获取歌单详情 |  |
+| `/playlist/track/all` | 获取歌单所有歌曲 |  |
+| `/song/url` | 获取音乐 url |  |
+| `/song/url/v1` | 获取音乐 url - 新版 |  |
+| `/check/music` | 音乐是否可用 |  |
+| `/search` | 搜索 |  |
+| `/search/suggest` | 搜索建议 |  |
+| `/playlist/create` | 新建歌单 |  |
+| `/playlist/delete` | 删除歌单 |  |
+| `/playlist/subscribe` | 收藏/取消收藏歌单 |  |
+| `/playlist/tracks` | 对歌单添加或删除歌曲 |  |
+| `/lyric` | 获取歌词 |  |
+| `/lyric/new` | 获取逐字歌词 |  |
+| `/comment/music` | 歌曲评论 |  |
+| `/comment/like` | 给评论点赞 |  |
+| `/comment` | 发送/删除评论 |  |
+| `/song/detail` | 获取歌曲详情 |  |
+| `/album` | 获取专辑内容 |  |
+| `/album/sub` | 收藏/取消收藏专辑 |  |
+| `/album/sublist` | 获取已收藏专辑列表 |  |
+| `/artists` | 获取歌手单曲 |  |
+| `/artist/album` | 获取歌手专辑 |  |
+| `/artist/detail` | 获取歌手详情 |  |
+| `/simi/song` | 获取相似音乐 |  |
+| `/recommend/resource` | 获取每日推荐歌单 |  |
+| `/recommend/songs` | 获取每日推荐歌曲 |  |
+| `/recommend/songs/v1` | 获取每日推荐歌曲 - v1 |  |
+| `/personal_fm` | 私人 FM |  |
+| `/like` | 喜欢音乐 |  |
+| `/like/v1` | 喜欢音乐 - 新版 |  |
+| `/likelist` | 喜欢音乐列表 |  |
+| `/scrobble` | 听歌打卡 | 插件用 eapi 客户端日志实现，等价 |
+| `/relay/play/state/submit` | 提交歌曲播放状态 | 插件用 eapi 客户端日志实现，等价 |
+| `/personalized` | 推荐歌单 |  |
+| `/toplist` | 所有榜单 |  |
+| `/toplist/detail` | 所有榜单内容摘要 |  |
+| `/user/cloud` | 云盘 |  |
+| `/dj/sub` | 电台 - 订阅 |  |
+| `/dj/sublist` | 电台的订阅列表 |  |
+| `/dj/detail` | 电台 - 详情 |  |
+| `/dj/program` | 电台 - 节目 |  |
+| `/dj/program/detail` | 电台 - 节目详情 |  |
+| `/record/recent/song` | 最近播放-歌曲 |  |
+| `/song/like/check` | 歌曲是否喜爱 |  |
+| `/song/like` | 喜欢歌曲 - 新版 |  |
+
+### P0 · 优先接入（插件可独立完成，1–3 天）
+
+| 接口 | 名称 | 落地说明 |
+| --- | --- | --- |
+| `/playlist/catlist` | 歌单分类 | 分类筛选 + 精品歌单 |
+| `/playlist/hot` | 热门歌单分类 | 分类筛选 + 精品歌单 |
+| `/top/playlist` | 歌单 ( 网友精选碟 ) | 分类筛选 + 精品歌单 |
+| `/playlist/highquality/tags` | 精品歌单标签列表 | 分类筛选 + 精品歌单 |
+| `/top/playlist/highquality` | 获取精品歌单 | 分类筛选 + 精品歌单 |
+| `/top/album` | 新碟上架 | 独立 browse 页，按地区 |
+| `/album/new` | 全部新碟 | 独立 browse 页，按地区 |
+| `/album/newest` | 最新专辑 | 独立 browse 页，按地区 |
+| `/personalized/newsong` | 推荐新音乐 | 首页卡片 |
+| `/artist/new/song` | 关注歌手新歌 | 关注页/首页卡片，需登录 |
+| `/artist/new/song/playall` | 关注歌手最近新歌 - 播放全部 | 关注页/首页卡片，需登录 |
+| `/artist/new/song/mv/list/v2` | 关注歌手新作品（歌曲/MV） | 关注页/首页卡片，需登录 |
+| `/artist/new/mv` | 关注歌手新 MV | 关注页/首页卡片，需登录 |
+| `/playlist/import/name/task/create` | 歌单导入 - 元数据/文字/链接导入 | 链接/文字导入到网易账号，页面轮询任务 |
+| `/playlist/import/task/status` | 歌单导入 - 任务状态 | 链接/文字导入到网易账号，页面轮询任务 |
+
+### P1 · 值得接入（需要入口或交互设计，2–5 天）
+
+| 接口 | 名称 | 落地说明 |
+| --- | --- | --- |
+| `/artist/list` | 歌手分类列表 | 新歌速递、按分类找歌手 |
+| `/related/playlist` | 相关歌单 | 歌手页/歌单页延伸 |
+| `/song/url/match` | 直接获取灰色歌曲链接 | 不可播时找替代版本/直链 |
+| `/search/default` | 默认搜索关键词 | 热搜与默认词 |
+| `/search/hot` | 热搜列表(简略) | 热搜与默认词 |
+| `/search/hot/detail` | 热搜列表(详细) | 热搜与默认词 |
+| `/top/song` | 新歌速递 | 新歌速递、按分类找歌手 |
+| `/homepage/block/page` | 首页-发现 | 更接近官方首页 |
+| `/homepage/dragon/ball` | 首页-发现-圆形图标入口列表 | 更接近官方首页 |
+| `/comment/album` | 专辑评论 | 专辑/歌单/节目评论 |
+| `/comment/playlist` | 歌单评论 | 专辑/歌单/节目评论 |
+| `/comment/dj` | 电台节目评论 | 专辑/歌单/节目评论 |
+| `/simi/artist` | 获取相似歌手 | 歌手页/歌单页延伸 |
+| `/simi/playlist` | 获取相似歌单 | 歌手页/歌单页延伸 |
+| `/history/recommend/songs` | 获取历史日推可用日期列表 | 回看往期每日推荐 |
+| `/history/recommend/songs/detail` | 获取历史日推详情数据 | 回看往期每日推荐 |
+| `/personalized/djprogram` | 推荐电台 | 播客详情/分类/榜单/推荐 |
+| `/program/recommend` | 推荐节目 | 播客详情/分类/榜单/推荐 |
+| `/personalized/privatecontent` | 独家放送(入口列表) | 播客详情/分类/榜单/推荐 |
+| `/personalized/privatecontent/list` | 独家放送列表 | 播客详情/分类/榜单/推荐 |
+| `/dj/personalize/recommend` | 电台个性推荐 | 播客详情/分类/榜单/推荐 |
+| `/dj/hot` | 热门电台 | 播客详情/分类/榜单/推荐 |
+| `/dj/program/toplist` | 电台 - 节目榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/toplist/pay` | 电台 - 付费精品 | 播客详情/分类/榜单/推荐 |
+| `/dj/program/toplist/hours` | 电台 - 24 小时节目榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/toplist/hours` | 电台 - 24 小时主播榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/toplist/newcomer` | 电台 - 主播新人榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/toplist/popular` | 电台 - 最热主播榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/toplist` | 电台 - 新晋电台榜/热门电台榜 | 播客详情/分类/榜单/推荐 |
+| `/dj/radio/hot` | 电台 - 类别热门电台 | 播客详情/分类/榜单/推荐 |
+| `/dj/recommend` | 电台 - 推荐 | 播客详情/分类/榜单/推荐 |
+| `/dj/catelist` | 电台 - 分类 | 播客详情/分类/榜单/推荐 |
+| `/dj/category/list` | 电台 - 分类列表(新版) | 播客详情/分类/榜单/推荐 |
+| `/dj/recommend/type` | 电台 - 分类推荐 | 播客详情/分类/榜单/推荐 |
+| `/dj/paygift` | 电台 - 付费精选 | 播客详情/分类/榜单/推荐 |
+| `/dj/category/excludehot` | 电台 - 非热门类型 | 播客详情/分类/榜单/推荐 |
+| `/dj/category/recommend` | 电台 - 推荐类型 | 播客详情/分类/榜单/推荐 |
+| `/dj/today/perfered` | 电台 - 今日优选 | 播客详情/分类/榜单/推荐 |
+| `/calendar` | 音乐日历 | 按日期看发行 |
+| `/style/list` | 曲风列表 | 按曲风浏览/每日风格推荐 |
+| `/style/preference` | 曲风偏好 | 按曲风浏览/每日风格推荐 |
+| `/style/detail` | 曲风详情 | 按曲风浏览/每日风格推荐 |
+| `/style/song` | 曲风-歌曲 | 按曲风浏览/每日风格推荐 |
+| `/style/album` | 曲风-专辑 | 按曲风浏览/每日风格推荐 |
+| `/style/playlist` | 曲风-歌单 | 按曲风浏览/每日风格推荐 |
+| `/style/artist` | 曲风-歌手 | 按曲风浏览/每日风格推荐 |
+| `/aidj/content/rcmd` | 私人 DJ | 连续推荐模式 |
+| `/voicelist/search` | 播客列表 | 播客详情/分类/榜单/推荐 |
+| `/voicelist/list` | 播客声音列表 | 播客详情/分类/榜单/推荐 |
+| `/voicelist/list/search` | 播客声音搜索 | 播客详情/分类/榜单/推荐 |
+| `/voice/detail` | 播客声音详情 | 播客详情/分类/榜单/推荐 |
+| `/voicelist/trans` | 播客声音排序 | 播客详情/分类/榜单/推荐 |
+| `/voicelist/detail` | 播客列表详情 | 播客详情/分类/榜单/推荐 |
+| `/djRadio/top` | 电台排行榜获取 | 播客详情/分类/榜单/推荐 |
+| `/voice/lyric` | 获取声音歌词 | 播客详情/分类/榜单/推荐 |
+| `/playlist/detail/rcmd/get` | 相关歌单推荐 | 歌手页/歌单页延伸 |
+| `/dj/difm/all/style/channel` | DIFM电台 - 分类 | 推荐流 + 收藏频道 |
+| `/dj/difm/subscribe/channels/get` | DIFM电台 - 收藏列表 | 推荐流 + 收藏频道 |
+| `/dj/difm/channel/subscribe` | DIFM电台 - 收藏频道 | 推荐流 + 收藏频道 |
+| `/dj/difm/channel/unsubscribe` | DIFM电台 - 取消收藏频道 | 推荐流 + 收藏频道 |
+| `/dj/difm/playing/tracks/list` | DIFM电台 - 播放列表 | 推荐流 + 收藏频道 |
+| `/song/copyright/rcmd` | 灰色歌曲的其他版本推荐 | 不可播时找替代版本/直链 |
+| `/song/simi/get` | 插播相似歌曲 | 连续播放补歌 |
+| `/recommend/category/songs` | 每日指定风格歌曲推荐 | 按曲风浏览/每日风格推荐 |
+| `/recommend/category/configs` | 获取每日指定风格歌曲推荐的风格列表 | 按曲风浏览/每日风格推荐 |
+| `/recommend/category/config` | 设置每日指定风格歌曲推荐的风格 | 按曲风浏览/每日风格推荐 |
+
+### P2 · 等宿主能力（当前插件层做不了）
+
+| 接口 | 名称 | 落地说明 |
+| --- | --- | --- |
+| `/video/sub` | 收藏视频 | 需宿主视频能力 |
+| `/mv/sub` | 收藏/取消收藏 MV | 需宿主插件 MV 能力 |
+| `/mv/sublist` | 收藏的 MV 列表 | 需宿主插件 MV 能力 |
+| `/playlist/video/recent` | 最近播放的视频 | 需宿主视频能力 |
+| `/comment/floor` | 楼层评论 | 宿主评论只支持一级 |
+| `/comment/mv` | mv 评论 | 需宿主插件 MV 能力 |
+| `/comment/video` | 视频评论 | 需宿主视频能力 |
+| `/comment/info/list` | 评论统计数据 | 宿主评论只支持一级 |
+| `/comment/hot` | 热门评论 | 宿主评论只支持一级 |
+| `/comment/new` | 新版评论接口 | 宿主评论只支持一级 |
+| `/banner` | banner | 宿主首页无轮播位 |
+| `/artist/mv` | 获取歌手 mv | 需宿主插件 MV 能力 |
+| `/simi/mv` | 相似 mv | 需宿主插件 MV 能力 |
+| `/top/artists` | 热门歌手 | 需要歌手列表页 |
+| `/mv/all` | 全部 mv | 需宿主插件 MV 能力 |
+| `/mv/first` | 最新 mv | 需宿主插件 MV 能力 |
+| `/mv/exclusive/rcmd` | 网易出品 mv | 需宿主插件 MV 能力 |
+| `/personalized/mv` | 推荐 mv | 需宿主插件 MV 能力 |
+| `/top/mv` | mv 排行 | 需宿主插件 MV 能力 |
+| `/mv/detail` | 获取 mv 数据 | 需宿主插件 MV 能力 |
+| `/mv/detail/info` | 获取 mv 点赞转发评论数数据 | 需宿主插件 MV 能力 |
+| `/mv/url` | mv 地址 | 需宿主插件 MV 能力 |
+| `/video/group/list` | 获取视频标签列表 | 需宿主视频能力 |
+| `/video/category/list` | 获取视频分类列表 | 需宿主视频能力 |
+| `/video/group` | 获取视频标签/分类下的视频 | 需宿主视频能力 |
+| `/video/timeline/all` | 获取全部视频列表 | 需宿主视频能力 |
+| `/video/timeline/recommend` | 获取推荐视频 | 需宿主视频能力 |
+| `/related/allvideo` | 相关视频 | 需宿主视频能力 |
+| `/video/detail` | 视频详情 | 需宿主视频能力 |
+| `/video/detail/info` | 获取视频点赞转发评论数数据 | 需宿主视频能力 |
+| `/video/url` | 获取视频播放地址 | 需宿主视频能力 |
+| `/user/cloud/detail` | 云盘数据详情 | 上传/删除需文件权限 |
+| `/user/cloud/del` | 云盘歌曲删除 | 上传/删除需文件权限 |
+| `/cloud` | 云盘上传 | 上传/删除需文件权限 |
+| `/cloud/match` | 云盘歌曲信息匹配纠正 | 上传/删除需文件权限 |
+| `/cloud/lyric/get` | 获取云盘歌词 | 上传/删除需文件权限 |
+| `/mlog/mycollect` | 我收藏的播客(按时间分页) | 需宿主视频能力 |
+| `/mlog/url` | 获取 mlog 播放地址 | 需宿主视频能力 |
+| `/mlog/to/video` | 将 mlog id 转为视频 id | 需宿主视频能力 |
+| `/mlog/music/rcmd` | 歌曲相关视频 | 需宿主视频能力 |
+| `/artist/video` | 获取歌手视频 | 需宿主视频能力 |
+| `/record/recent/video` | 最近播放-视频 | 宿主最近播放类型有限 |
+| `/record/recent/voice` | 最近播放-声音 | 宿主最近播放类型有限 |
+| `/record/recent/playlist` | 最近播放-歌单 | 宿主最近播放类型有限 |
+| `/record/recent/album` | 最近播放-专辑 | 宿主最近播放类型有限 |
+| `/record/recent/dj` | 最近播放-播客 | 宿主最近播放类型有限 |
+| `/voice/delete` | 播客删除 | 上传需文件权限 |
+| `/voice/upload` | 播客上传声音 | 上传需文件权限 |
+| `/summary/annual` | 年度听歌报告 | 等宿主统计页 |
+| `/personal/fm/mode` | 私人 FM 模式选择 | 私人 FM 模式选择 |
+| `/recent/listen/list` | 最近听歌列表 | 需要宿主最近播放扩展 |
+| `/cloud/import` | 云盘导入歌曲 | 上传/删除需文件权限 |
+| `/listen/data/year/report` | 听歌足迹 - 年度听歌足迹 | 等宿主统计页 |
+| `/listen/data/today/song` | 听歌足迹 - 今日收听 | 等宿主统计页 |
+| `/listen/data/song/play/rank` | 听歌足迹 - 歌曲播放排行 | 等宿主统计页 |
+| `/listen/data/total` | 听歌足迹 - 总收听时长 | 等宿主统计页 |
+| `/listen/data/realtime/report` | 听歌足迹 - 本周/本月收听时长 | 等宿主统计页 |
+| `/listen/data/report` | 听歌足迹 - 周/月/年收听报告 | 等宿主统计页 |
+| `/broadcast/category/region/get` | 广播电台 - 分类/地区信息 | 直播流需宿主支持 |
+| `/broadcast/channel/collect/list` | 广播电台 - 我的收藏 | 直播流需宿主支持 |
+| `/broadcast/channel/currentinfo` | 广播电台 - 电台信息 | 直播流需宿主支持 |
+| `/broadcast/channel/list` | 广播电台 - 全部电台 | 直播流需宿主支持 |
+| `/broadcast/sub` | 广播电台 - 收藏/取消收藏电台 | 直播流需宿主支持 |
+| `/banner/v3` | 首页轮播（v3） | 宿主首页无轮播位 |
+| `/voicelist/my/created` | 我创建的播客声音 | 上传需文件权限 |
+| `/sati/timescene/resources/get` | 助眠解压 - 特定时间场景下的推荐资源 | 助眠/跑步场景 |
+| `/sati/tag/list` | 助眠解压 - 标签列表 | 助眠/跑步场景 |
+| `/sati/resource/list` | 助眠解压 - 获取标签下资源列表 | 助眠/跑步场景 |
+| `/sati/resource/list/more` | 助眠解压 - 查看同类推荐 | 助眠/跑步场景 |
+| `/sati/resource/sub/list` | 助眠解压 - 收藏列表 | 助眠/跑步场景 |
+| `/sati/resource/sub` | 助眠解压 - 收藏 | 助眠/跑步场景 |
+| `/radio/sport/get` | 跑步漫游 | 助眠/跑步场景 |
+| `/song/cloud/download` | 直接获取云盘歌曲下载链接 | 上传/删除需文件权限 |
+
+### P3 · 明确不做（账号、社交、运营、音乐人后台）
+
+**账号与安全**
+
+`/login/cellphone` 登录；`/captcha/sent` 发送验证码；`/captcha/sent/v1` 新版发送验证码；`/captcha/verify` 验证验证码；`/register/cellphone` 注册(修改密码)；`/cellphone/existence/check` 检测手机号码是否已注册；`/activate/init/profile` 初始化昵称；`/nickname/check` 重复昵称检测；`/rebind` 更换绑定手机；`/user/detail` 获取用户详情；`/user/subcount` 获取用户信息 , 歌单，收藏，mv, dj 数量；`/user/level` 获取用户等级信息；`/user/binding` 获取用户绑定信息；`/user/replacephone` 用户绑定手机；`/user/update` 更新用户信息；`/avatar/upload` 更新头像；`/pl/count` 私信和通知接口；`/countries/code/list` 国家编码列表；`/setting` 设置；`/batch` batch 批量请求接口；`/inner/version` 内部版本接口；`/lbs/city/code` 多级行政区划数据；`/device/list` 获取在线设备列表；`/captcha/safe/sent` 发送安全验证码；`/device/kickoff` 强制下线设备；`/deviceinfo/center/upload` 上报设备中心设备名称
+
+**工具与旧版**
+
+`/playlist/update` 更新歌单；`/playlist/desc/update` 更新歌单描述；`/playlist/tags/update` 更新歌单标签；`/playlist/cover/update` 歌单封面上传；`/playlist/order/update` 调整歌单顺序；`/playlist/update/playcount` 歌单更新播放量；`/song/url/v1/302` 302到音乐 url - 新版；`/search/multimatch` 搜索多重匹配；`/playlist/track/add` 收藏视频到视频歌单；`/playlist/track/delete` 删除视频歌单里的视频；`/recommend/songs/dislike` 每日推荐歌曲-不感兴趣；`/top/list` 排行榜详情；`/toplist/artist` 歌手榜；`/dj/banner` 电台 banner；`/audio/match` 听歌识曲；`/get/userids` 根据 nickname 获取 userid；`/search/match` 本地歌曲文件匹配网易云歌曲信息；`/user/playlist/create` 用户的创建歌单列表；`/user/playlist/collect` 用户的收藏歌单列表；`/search/suggest/mobile` 搜索联想词（App 移动端版）；`/search/song/list/page` 新版单曲搜索（分页）；`/search/lyric` 按歌词搜索；`/search/suggest/pc` 搜索建议 - PC端；`/chart/detail` 指定维度音乐排行榜详情；`/chart/song/detail` 指定维度音乐排行榜列表
+
+**社交与动态**
+
+`/user/comment/history` 获取用户历史评论；`/user/dj` 获取用户电台；`/user/follows` 获取用户关注列表；`/user/followeds` 获取用户粉丝列表；`/user/event` 获取用户动态；`/user/event/all` 获取当前登录用户的全部可枚举动态；`/event/privacy` 修改动态可见权限；`/event/forward` 转发用户动态；`/event/del` 删除用户动态；`/share/resource` 分享文本、歌曲、歌单、mv、电台、电台节目到动态；`/comment/event` 获取动态评论；`/follow` 关注/取消关注用户；`/hot/topic` 获取热门话题；`/topic/detail` 获取话题详情；`/topic/detail/event/hot` 获取话题详情热门动态；`/comment/hotwall/list` 云村热评(官方下架,暂不能用)；`/event` 获取动态列表；`/topic/sublist` 收藏的专栏；`/hug/comment` 抱一抱评论；`/comment/hug/list` 评论抱一抱列表；`/resource/like` 资源点赞( MV,电台,视频)；`/playlist/mylike` 获取点赞过的视频；`/simi/user` 获取最近 5 个听了这首歌的用户；`/dislike/list` 获取不感兴趣歌曲列表；`/fm_trash` 垃圾桶；`/dj/subscriber` 电台订阅者列表；`/user/audio` 用户电台；`/msg/private` 通知 - 私信；`/send/text` 发送私信；`/send/song` 发送私信(带歌曲)；`/send/album` 发送私信(带专辑)；`/send/playlist` 发送私信(带歌单)；`/msg/recentcontact` 最近联系人；`/msg/comments` 通知 - 评论；`/msg/forwards` 通知 - @我；`/msg/notices` 通知 - 通知；`/artist/fans` 歌手粉丝；`/artist/follow/count` 歌手粉丝数量；`/sheet/list` 乐谱列表；`/sheet/preview` 乐谱内容；`/starpick/comments/summary` 云村星评馆 - 简要评论；`/music/first/listen/info` 回忆坐标；`/verify/getQr` 验证接口-二维码生成；`/verify/qrcodestatus` 验证接口-二维码检测；`/ugc/album/get` 专辑简要百科信息；`/ugc/song/get` 歌曲简要百科信息；`/ugc/artist/get` 歌手简要百科信息；`/ugc/mv/get` mv 简要百科信息；`/ugc/artist/search` 搜索歌手；`/ugc/detail` 用户贡献内容；`/ugc/user/devote` 用户贡献条目、积分、云贝数量；`/user/follow/mixed` 当前账号关注的用户/歌手；`/user/mutualfollow/get` 用户是否互相关注；`/user/medal` 用户徽章；`/user/social/status` 用户状态；`/user/social/status/support` 用户状态 - 支持设置的状态；`/user/social/status/rcmd` 用户状态 - 相同状态的用户；`/user/social/status/edit` 用户状态 - 编辑；`/event/search` 动态搜索；`/comment/default/text` 评论默认文案；`/comment/hotwall/square/info` 热评墙广场信息；`/comment/report` 举报评论；`/rep/ugc/user/get` 云小编 - 获取用户详情；`/rep/ugc/user/sign` 云小编 - 每日签到；`/rep/ugc/user/vip` 云小编 - 查询会员任务状态；`/rep/ugc/activity/get` 云小编 - 活动信息；`/thinktank/audit/resource/detail` 云小编 - 获取任务；`/thinktank/audit/resource/update` 云小编 - 提交任务；`/rep/ugc/activity/collect` 云小编 - 领取任务积分；`/rep/ugc/user/collect-vip` 云小编 - 领取一日会员；`/fans/group/user/groups` 获取用户乐迷团列表；`/fans/group/detail` 获取乐迷团详情；`/fans/group/user/group/detail` 获取用户在乐迷团的详情；`/fans/group/feed/recommend` 获取乐迷团推荐笔记
+
+**百科与元数据**
+
+`/playlist/detail/dynamic` 歌单详情动态；`/playlist/subscribers` 歌单收藏者；`/album/detail/dynamic` 专辑动态信息；`/artist/desc` 获取歌手描述；`/song/wiki/summary` 音乐百科 - 简要信息；`/song/wiki/info` 音乐百科；`/artist/detail/dynamic` 歌手详情动态
+
+**会员与运营**
+
+`/daily_signin` 签到；`/sign/happy/info` 乐签信息；`/album/list` 数字专辑-新碟上架；`/album_songsaleboard` 数字专辑&数字单曲-榜单；`/album/list/style` 数字专辑-语种风格馆；`/album/detail` 数字专辑详情；`/digitalAlbum/purchased` 我的数字专辑；`/digitalAlbum/ordering` 购买数字专辑；`/yunbei` 云贝；`/yunbei/today` 云贝今日签到信息；`/yunbei/sign` 云贝签到；`/yunbei/info` 云贝账户信息；`/yunbei/tasks` 云贝所有任务；`/yunbei/tasks/todo` 云贝 todo 任务；`/yunbei/task/finish` 云贝完成任务；`/yunbei/task/list/v1` 云贝广告任务 - 今日任务状态；`/yunbei/task/recommend/song` 云贝广告任务 - 获取推荐歌曲；`/yunbei/task/finish/v1` 云贝广告任务 - 完成任务领取云贝；`/yunbei/tasks/receipt` 云贝收入；`/yunbei/tasks/expense` 云贝支出；`/yunbei/rcmd/song` 云贝推歌；`/yunbei/rcmd/song/history` 云贝推歌历史记录；`/song/purchased` 已购单曲；`/vip/growthpoint` vip 成长值；`/vip/growthpoint/details` vip 成长值获取记录；`/vip/tasks` vip 任务；`/vip/growthpoint/get` 领取 vip 成长值；`/vip/growthpoint/getall` 一键领取所有 vip 成长值；`/digitalAlbum/detail` 数字专辑详情；`/digitalAlbum/sales` 数字专辑销量；`/vip/info` 获取 VIP 信息；`/vip/info/v2` 获取 VIP 信息(app 端)；`/playlist/privacy` 公开隐私歌单；`/song/download/url` 获取客户端歌曲下载 url；`/signin/progress` 签到进度；`/vip/timemachine` 黑胶时光机；`/song/music/detail` 歌曲音质详情；`/song/red/count` 歌曲红心数量；`/album/privilege` 获取专辑歌曲的音质；`/song/download/url/v1` 获取客户端歌曲下载链接 - 新版；`/song/downlist` 会员下载歌曲记录；`/song/monthdownlist` 会员本月下载歌曲记录；`/song/singledownlist` 已购买单曲；`/song/dynamic/cover` 歌曲动态封面；`/song/chorus` 副歌时间；`/song/lyrics/mark` 歌词摘录 - 歌词摘录信息；`/song/lyrics/mark/user/page` 歌词摘录 - 我的歌词本；`/song/lyrics/mark/add` 歌词摘录 - 添加/修改摘录歌词；`/song/lyrics/mark/del` 歌词摘录 - 删除摘录歌词；`/vip/sign` 黑胶乐签打卡；`/vip/sign/info` 黑胶乐签未来打卡信息；`/song/creators` 歌曲创作者信息；`/vip/task/v1` 会员任务 - 新版；`/vip/sign/detail` 黑胶乐签详情；`/vip/sign/history` 黑胶乐签历史；`/ad/get` 获取广告；`/ad/listening/rights/gain` 看广告领取权益（免费听歌时长 / 云贝等）；`/ad/listening/rights` 获取免费听时长状态；`/middle/play/lottery/remain/chance` 云小编 - 剩余抽奖次数；`/middle/play/do/lottery` 云小编 - 每日抽奖
+
+**音乐人与云小编**
+
+`/musician/data/overview` 音乐人数据概况；`/musician/play/trend` 音乐人播放趋势；`/musician/tasks` 音乐人任务；`/musician/tasks/new` 音乐人任务(新)；`/musician/vip/tasks` 音乐人黑胶会员任务；`/musician/cloudbean` 账号云豆数；`/musician/cloudbean/obtain` 领取云豆；`/musician/sign` 音乐人签到
