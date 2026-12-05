@@ -146,6 +146,8 @@
 
 ### P1 · 值得接入（需要入口或交互设计，2–5 天）
 
+> 2026-12-05 批次 3 已在 0.5.4 落地（插件侧）：专辑/歌单/播客评论的 `commentsOf`/`likeCommentOf`/`postCommentOf`（资源线程 `R_AL_3_`、`A_PL_0_`、`A_DJ_1_`）；歌手页追加相似歌手区块，歌单页追加相关歌单/相似歌单区块；宿主新增 `ArtistPage.Sections`、`Playlist.Sections`、`music.ResourceCommenter`、`music.AlternativeFinder`。宿主页面渲染由前端助手实现，尚未发版。
+
 > 2026-12-05 批次 2 已在 0.5.3 落地：曲风浏览（`/api/tag/list/get` 与 `/api/style-tag/home/{head,song,album,playlist,artist}`），一级曲风下挂二级标签，详情页按歌曲/专辑/歌单/歌手分组。每日风格推荐的 3 个接口走 xeapi 且需要登录态，暂不接入。
 
 > 2026-12-05 批次 1 已在 0.5.3 落地：热搜榜（`/api/hotsearchlist/get`、`/api/search/defaultkeyword/get`，点词进插件内综合结果页）、历史日推（`/api/discovery/recommend/songs/history/recent` 与 detail）、歌手分类（`/api/v1/artist/list`）、新歌速递（`/api/v1/discovery/new/songs`），四个入口都挂在发现页。真实网络已验证页面可返回数据；历史日推在无黑胶或没有记录的时候显示空状态。

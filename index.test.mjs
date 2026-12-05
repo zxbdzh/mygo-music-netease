@@ -1722,6 +1722,32 @@ test("style browsing lists tags and opens a style", async () => {
   assert.equal(style.sections[0].tracks[0].id, "1");
 });
 
+// 歌手页在专辑之后追加相似歌手区块；接口失败时也不影响歌手本身。
+test("artist page appends similar artists as a section", async () => {
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("/api/v1/artist/12")) return response({ code: 200, artist: { id: 12, name: "A" }, hotSongs: [] });
+    if (url.includes("/api/artist/albums/12")) return response({ code: 200, hotAlbums: [], more: false });
+    if (url.includes("simiArtist")) return response({ code: 200, artists: [{ id: 5, name: "B" }] });
+    return response({ code: 200 });
+  });
+  const page = await plugin.artist({ id: 12 });
+  assert.equal(page.artist.id, "12");
+  assert.equal(page.sections[0].title, "相似歌手");
+  assert.equal(page.sections[0].artists[0].id, "5");
+});
+
+// 专辑评论走资源线程 ID，与歌曲评论共用分页和映射。
+test("album comments use the album resource thread", async () => {
+  const { plugin } = await setup(async (url) => {
+    assert.match(url, /R_AL_3_12/);
+    if (url.includes("hotcomments")) return response({ code: 200, hotComments: [] });
+    return response({ code: 200, comments: [{ commentId: 1, content: "好听", user: { nickname: "A" }, time: 0, likedCount: 0 }], more: false, total: 1 });
+  });
+  const page = await plugin.commentsOf({ kind: "album", id: 12, offset: 0 });
+  assert.equal(page.comments[0].text, "好听");
+  assert.equal(page.comments[0].author, "A");
+});
+
 test("playlist import creates once, reports status and links the imported playlist", async () => {
   let created = 0;
   const { plugin } = await setup(async (url, init) => {

@@ -972,6 +972,17 @@ export async function playlist({ id }) {
   const ids = (source.trackIds || source.tracks || []).slice(0, PLAYLIST_LIMIT).map((track) => track.id);
   const result = toPlaylist(source);
   result.tracks = (await songDetails(ids, source.tracks || [])).map(toTrack);
+  // 相关歌单与相似歌单都是可选区块：接口失败或没有结果时，歌单本身照常显示。
+  const firstTrack = result.tracks?.[0]?.id;
+  const [related, similar] = await Promise.all([
+    request("/api/playlist/detail/rcmd/get", { scene: "playlist_head", playlistId: idOf(id), newStyle: "true" }, { keepSession: true }).catch(() => null),
+    firstTrack ? request("/api/discovery/simiPlaylist", { songid: firstTrack, limit: 6, offset: 0 }).catch(() => null) : null,
+  ]);
+  const relatedList = (related?.data?.playlists || related?.data?.recommend || related?.playlists || []).map(toPlaylist);
+  const similarList = (similar?.playlists || []).map(toPlaylist);
+  result.sections = [];
+  if (relatedList.length) result.sections.push({ title: "相关歌单", playlists: relatedList });
+  if (similarList.length) result.sections.push({ title: "相似歌单", playlists: similarList });
   if (source.trackCount > PLAYLIST_LIMIT) {
     result.description += `\n本版本载入前 ${PLAYLIST_LIMIT} 首（歌单共 ${source.trackCount} 首）。`;
   }
@@ -1067,13 +1078,17 @@ async function artistAlbums(id) {
 
 export async function artist({ id }) {
   id = idOf(id);
-  const [detail, albums] = await Promise.all([
+  const [detail, albums, similar] = await Promise.all([
     request(`/api/v1/artist/${id}`), artistAlbums(id),
+    // 相似歌手是可选区块：未登录或接口失败时不影响歌手页其他内容。
+    request("/api/discovery/simiArtist", { artistid: id }, { keepSession: true }).catch(() => null),
   ]);
   if (!detail.artist) throw fail("unavailable", "歌手不可用");
+  const similarArtists = (similar?.artists || []).map(toArtist).filter(item => item.id);
   return {
     artist: toArtist(detail.artist), albums,
     tracks: (await songDetails((detail.hotSongs || []).map((song) => song.id), detail.hotSongs || [])).map(toTrack),
+    sections: similarArtists.length ? [{ title: "相似歌手", artists: similarArtists }] : [],
   };
 }
 
@@ -1374,14 +1389,21 @@ export async function stopped({ id, heard, duration, finished }) {
   }
 }
 
-export async function comments({ trackId, offset = 0 }) {
-  const identity = trackIdentity(trackId);
+// 专辑、歌单和播客的评论用资源线程 ID，与歌曲评论共用同一套分页逻辑。
+function resourceIdentity(kind, id) {
+  const value = idOf(id);
+  const prefix = { album: "R_AL_3_", playlist: "A_PL_0_", show: "A_DJ_1_" }[kind];
+  if (!prefix) throw fail("unsupported", "不支持这种评论");
+  return { thread: prefix + value, rid: value };
+}
+
+async function commentsFor(identity, offset) {
   offset = pageOffset(offset);
   const activeSession = currentSession();
   if (!commentSnapshot || commentSnapshot.thread !== identity.thread ||
       commentSnapshot.session !== activeSession || commentSnapshot.epoch !== epoch || offset === 0) {
     const hot = await request(`/api/v1/resource/hotcomments/${identity.thread}`, {
-      rid: identity.program || identity.audio, limit: 20, offset: 0, beforeTime: 0,
+      rid: identity.program || identity.audio || identity.rid, limit: 20, offset: 0, beforeTime: 0,
     }, { session: activeSession, keepSession: true });
     const items = (hot.hotComments || []).slice().sort((a, b) => (b.likedCount || 0) - (a.likedCount || 0)).slice(0, 20);
     const unique = new Map(items.map(item => [String(item.commentId), item]));
@@ -1417,9 +1439,17 @@ export async function comments({ trackId, offset = 0 }) {
   return { comments: state.items.slice(offset, offset + PAGE_SIZE).map(toComment), total: state.total, more: offset + PAGE_SIZE < state.items.length || state.more };
 }
 
+export async function comments({ trackId, offset = 0 }) {
+  return commentsFor(trackIdentity(trackId), offset);
+}
+
+export async function commentsOf({ kind, id, offset = 0 }) {
+  return commentsFor(resourceIdentity(kind, id), offset);
+}
+
 // 点赞沿用评论页的 web 会话与 csrf，发布评论走桌面接口。
-export async function likeComment({ trackId, commentId, on }) {
-  const identity = trackIdentity(trackId);
+export async function likeComment({ trackId, kind, id, commentId, on }) {
+  const identity = kind ? resourceIdentity(kind, id) : trackIdentity(trackId);
   const comment = String(commentId ?? "");
   if (!/^\d+$/.test(comment) || Number(comment) <= 0) throw new Error("无效的评论 ID");
   const activeSession = currentSession();
@@ -1436,8 +1466,8 @@ export async function likeComment({ trackId, commentId, on }) {
   commentSnapshot = null;
 }
 
-export async function postComment({ trackId, text }) {
-  const identity = trackIdentity(trackId);
+export async function postComment({ trackId, kind, id, text }) {
+  const identity = kind ? resourceIdentity(kind, id) : trackIdentity(trackId);
   const content = String(text ?? "").trim();
   if (!content) throw new Error("评论内容不能为空");
   const activeSession = currentSession();
@@ -1452,6 +1482,10 @@ export async function postComment({ trackId, text }) {
   commentSnapshot = null;
   return toComment(data.comment);
 }
+
+// 宿主对专辑、歌单和播客评论使用独立的可选接口名。
+export const likeCommentOf = (args) => likeComment(args);
+export const postCommentOf = (args) => postComment(args);
 
 // Word-timed lyrics (yrc) are served only by the desktop endpoint, and only
 // to a signed-in listener: each line carries the span it is sung over, and
