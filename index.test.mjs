@@ -1948,6 +1948,21 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
   assert.ok(report.bars.some(bar => bar.label === "下午" && bar.value === 20));
 });
 
+// 统计块缺失时页面仍然打开，缺失的时长显示为零而不是 NaN。
+test("listening footprint falls back when blocks fail", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const { plugin } = await setup(async url => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600000 } });
+    if (url.includes("listen/data")) return response({ code: 500, message: "no" });
+    return response({ code: 200, result: [] });
+  }, session);
+  const page = await plugin.browse({ page: "listen" });
+  assert.equal(page.title, "听歌足迹");
+  assert.equal(page.sections[0].stats[1].value, "0 秒");
+  assert.equal(page.sections[0].stats[2].value, "0 秒");
+});
+
 // 未登录时听歌足迹要求先登录，不去请求统计接口。
 test("listening footprint needs a signed-in account", async () => {
   const { plugin } = await setup(async url => {

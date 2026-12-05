@@ -1090,8 +1090,8 @@ async function listenPage() {
     stats: [
       { label: "累计", value: listenDuration(totalDuration) },
       { label: "今天", value: listenDuration(todaySeconds * 1000) },
-      { label: "本周", value: listenDuration(Number(weekBlock?.playDuration) * 1000), hint: `听了 ${Number(weekBlock?.listenDays) || 0} 天` },
-      { label: "本月", value: listenDuration(Number(monthBlock?.playDuration) * 1000), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
+      { label: "本周", value: listenDuration((Number(weekBlock?.playDuration) || 0) * 1000), hint: `听了 ${Number(weekBlock?.listenDays) || 0} 天` },
+      { label: "本月", value: listenDuration((Number(monthBlock?.playDuration) || 0) * 1000), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
     ],
   }];
   if (todayTracks.length) sections.push({ title: "今日收听", tracks: todayTracks });
