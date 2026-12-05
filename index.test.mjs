@@ -1748,6 +1748,36 @@ test("album comments use the album resource thread", async () => {
   assert.equal(page.comments[0].author, "A");
 });
 
+// 首页发现 block 按可渲染类型拆 section，并跨区块去重。
+test("homepage blocks map playlists, songs, albums and artists", async () => {
+  const { plugin } = await setup(async (url) => {
+    assert.match(url, /homepage\/block\/page/);
+    const item = (type, id, title, extra = {}) => ({
+      resourceType: type, resourceId: id, valid: true,
+      uiElement: { mainTitle: { title }, image: { imageUrl: "http://p1.music.126.net/x.jpg" }, labelTexts: ["流行"] },
+      resourceExtInfo: extra,
+    });
+    return response({ code: 200, data: { blocks: [
+      { blockCode: "HOMEPAGE_BANNER", creatives: [] },
+      { blockCode: "HOMEPAGE_BLOCK_PLAYLIST_RCMD", creatives: [{ resources: [item("list", 9, "List")] }] },
+      { blockCode: "HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG", creatives: [{ resources: [
+        item("album", 6, "Album", { artists: [{ id: 5, name: "A" }] }),
+        item("song", 2, "Song", { song: song(2) }),
+      ] }] },
+      { blockCode: "HOMEPAGE_BLOCK_PLAYLIST_RCMD", creatives: [{ resources: [item("list", 9, "List")] }] },
+      { blockCode: "HOMEPAGE_MUSIC_CALENDAR", creatives: [{ resources: [item("ARTIST", 5, "Artist")] }] },
+    ] } });
+  });
+  const page = await plugin.browse({ page: "homepage" });
+  assert.equal(page.title, "首页推荐");
+  assert.deepEqual(page.sections.map(section => section.title), ["推荐歌单", "新歌新碟 · 歌曲", "新歌新碟 · 专辑", "音乐日历 · 歌手"]);
+  assert.equal(page.sections[0].playlists.length, 1);
+  assert.equal(page.sections[0].playlists[0].id, "9");
+  assert.equal(page.sections[1].tracks[0].id, "2");
+  assert.equal(page.sections[2].albums[0].id, "6");
+  assert.equal(page.sections[3].artists[0].id, "5");
+});
+
 test("playlist import creates once, reports status and links the imported playlist", async () => {
   let created = 0;
   const { plugin } = await setup(async (url, init) => {

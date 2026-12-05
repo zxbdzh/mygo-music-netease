@@ -468,6 +468,15 @@ const NEW_ALBUM_AREA_NAMES = Object.fromEntries(NEW_ALBUM_AREAS);
 const ARTIST_AREAS = [["-1", "全部"], ["7", "华语"], ["96", "欧美"], ["8", "日本"], ["16", "韩国"], ["0", "其他"]];
 const ARTIST_TYPES = [["-1", "全部"], ["1", "男歌手"], ["2", "女歌手"], ["3", "乐队"]];
 const TOP_SONG_AREAS = [["0", "全部"], ["7", "华语"], ["96", "欧美"], ["8", "日本"], ["16", "韩国"]];
+// 首页发现 block 里只接宿主能渲染的类型；播客、视频、话题和外部小程序交给后续。
+const HOMEPAGE_BLOCKS = {
+  HOMEPAGE_BLOCK_PLAYLIST_RCMD: "推荐歌单",
+  HOMEPAGE_BLOCK_MGC_PLAYLIST: "推荐歌单",
+  HOMEPAGE_BLOCK_OFFICIAL_PLAYLIST: "官方歌单",
+  HOMEPAGE_BLOCK_STYLE_RCMD: "风格推荐",
+  HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG: "新歌新碟",
+  HOMEPAGE_MUSIC_CALENDAR: "音乐日历",
+};
 // 导入任务的终态；非终态继续提示等待，不把它当成失败。
 const IMPORT_FINISHED = new Set(["COMPLETE", "FAILED", "PLAYLIST_DELETE", "PLAYLIST_FULL_SOME_SUCCESS", "PLAYLIST_FULL_NONE_SUCCESS", "RECOGNIZE_NO_SONGS"]);
 const IMPORT_MESSAGES = {
@@ -754,6 +763,62 @@ async function stylePage(tagId) {
   return { title: info.name || "曲风", description: info.desc || "", sections };
 }
 
+// 首页发现 block 把歌单、歌曲、专辑和歌手混在多个区块里，
+// 这里按宿主能渲染的类型拆成 section，并全局去重。
+async function homepageBlocksPage() {
+  const data = await request("/api/homepage/block/page", { refresh: "false" });
+  const blocks = data.data?.blocks || [];
+  const sections = [];
+  const seen = new Set();
+  // 不同 block 可能给出同一个标题（例如两个推荐歌单区块），合并到同一个 section。
+  const add = (title, key, items) => {
+    if (!items.length) return;
+    let section = sections.find(item => item.title === title);
+    if (!section) { section = { title }; sections.push(section); }
+    section[key] = [...(section[key] || []), ...items];
+  };
+  for (const block of blocks) {
+    const base = HOMEPAGE_BLOCKS[block.blockCode];
+    if (!base) continue;
+    const groups = { playlists: [], tracks: [], albums: [], artists: [] };
+    for (const creative of block.creatives || []) {
+      for (const resource of creative.resources || []) {
+        if (resource.valid === false) continue;
+        const id = String(resource.resourceId || "");
+        if (!id) continue;
+        const key = `${resource.resourceType}:${id}`;
+        if (seen.has(key)) continue;
+        const ui = resource.uiElement || {};
+        const title = ui.mainTitle?.title || resource.name || "";
+        const imageUrl = ui.image?.imageUrl || "";
+        const ext = resource.resourceExtInfo || {};
+        if (resource.resourceType === "list") {
+          seen.add(key);
+          groups.playlists.push(toPlaylist({
+            id, name: title, coverImgUrl: imageUrl,
+            description: (ui.labelTexts || []).join(" · "), creator: ext.creator,
+          }));
+        } else if (resource.resourceType === "song" && ext.song) {
+          seen.add(key);
+          groups.tracks.push(toTrack(ext.song));
+        } else if (["album", "digitalAlbum", "ALBUM"].includes(resource.resourceType)) {
+          seen.add(key);
+          groups.albums.push(toAlbum({ id, name: title, picUrl: imageUrl, artists: ext.artists }));
+        } else if (resource.resourceType === "ARTIST") {
+          seen.add(key);
+          groups.artists.push(toArtist({ id, name: title, img1v1Url: imageUrl }));
+        }
+      }
+    }
+    if (groups.playlists.length) add(base, "playlists", groups.playlists);
+    if (groups.tracks.length) add(`${base} · 歌曲`, "tracks", groups.tracks);
+    if (groups.albums.length) add(`${base} · 专辑`, "albums", groups.albums);
+    if (groups.artists.length) add(`${base} · 歌手`, "artists", groups.artists);
+  }
+  if (!sections.length) sections.push({ empty: "暂时没有首页推荐" });
+  return { title: "首页推荐", subtitle: "网易云首页发现", sections };
+}
+
 // 导入内容优先用页面输入，旧版宿主没有输入行时退回插件设置。
 // 页面只负责建任务、查状态，避免打开时无声地重复建任务，同一段内容只建一次。
 async function importPage(page, text) {
@@ -832,6 +897,7 @@ export async function home() {
         { title: "关注新歌", subtitle: "你关注的歌手有新作品", page: "newreleases" },
       ] },
       { title: "发现", links: [
+        { title: "首页推荐", subtitle: "网易云首页发现", page: "homepage" },
         { title: "新碟上架", subtitle: "按地区浏览新专辑", page: "albums:ALL:0" },
         { title: "歌单广场", subtitle: "按分类和热度找歌单", page: "plaza" },
         { title: "精品歌单", subtitle: "编辑精选歌单", page: "highquality:全部:0" },
@@ -923,6 +989,7 @@ export async function browse({ page }) {
     const lasttime = Number(rawLast);
     return highQualityPage(pageValue(rawCat) || "全部", Number.isSafeInteger(lasttime) && lasttime > 0 ? lasttime : 0);
   }
+  if (page === "homepage") return homepageBlocksPage();
   if (page === "hotsearch") return hotSearchPage();
   if (page.startsWith("searchq:")) return searchResultsPage(pageValue(page.slice("searchq:".length)));
   if (page === "daily-history") return dailyHistoryPage();

@@ -146,6 +146,8 @@
 
 ### P1 · 值得接入（需要入口或交互设计，2–5 天）
 
+> 2026-12-05 批次 4 已在 0.5.5 落地：首页发现 block（`/api/homepage/block/page`），把可渲染的歌单、歌曲、专辑、歌手拆成 section 并跨区块去重合并；播客、视频、话题、外部小程序类型跳过。音乐日历先以 block 内的专辑/歌手形式出现，独立日历页（`/api/mcalendar/detail`）仍需登录态。
+
 > 2026-12-05 批次 3 已在 0.5.4 落地（插件侧）：专辑/歌单/播客评论的 `commentsOf`/`likeCommentOf`/`postCommentOf`（资源线程 `R_AL_3_`、`A_PL_0_`、`A_DJ_1_`）；歌手页追加相似歌手区块，歌单页追加相关歌单/相似歌单区块；宿主新增 `ArtistPage.Sections`、`Playlist.Sections`、`music.ResourceCommenter`、`music.AlternativeFinder`。宿主页面渲染由前端助手实现，尚未发版。
 
 > 2026-12-05 批次 2 已在 0.5.3 落地：曲风浏览（`/api/tag/list/get` 与 `/api/style-tag/home/{head,song,album,playlist,artist}`），一级曲风下挂二级标签，详情页按歌曲/专辑/歌单/歌手分组。每日风格推荐的 3 个接口走 xeapi 且需要登录态，暂不接入。
