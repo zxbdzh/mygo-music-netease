@@ -23,6 +23,8 @@ const EAPI_CLIENT = {
 const EAPI_UA = `Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/${EAPI_CLIENT.appver}`;
 const PAGE_SIZE = 30;
 const PLAYLIST_LIMIT = 1000;
+// 宿主点「继续搜索」时一次取多少首；太大容易触发风控，太小点太多次。
+const PLAYLIST_PAGE_SIZE = 500;
 const PRIVATE_RADAR = "3136952023";
 const COOKIE_NAMES = ["MUSIC_U", "__csrf", "NMTID"];
 
@@ -459,6 +461,181 @@ function discoveryCover(index) {
   return discoveryCovers?.length ? discoveryCovers[index % discoveryCovers.length] : "";
 }
 
+// 新碟上架的地区代码由网易接口定义，顺序也用于页面上的地区切换。
+const NEW_ALBUM_AREAS = [["ALL", "全部"], ["ZH", "华语"], ["EA", "欧美"], ["KR", "韩国"], ["JP", "日本"]];
+const NEW_ALBUM_AREA_NAMES = Object.fromEntries(NEW_ALBUM_AREAS);
+// 导入任务的终态；非终态继续提示等待，不把它当成失败。
+const IMPORT_FINISHED = new Set(["COMPLETE", "FAILED", "PLAYLIST_DELETE", "PLAYLIST_FULL_SOME_SUCCESS", "PLAYLIST_FULL_NONE_SUCCESS", "RECOGNIZE_NO_SONGS"]);
+const IMPORT_MESSAGES = {
+  IMPORTING: "网易云正在匹配歌曲并导入",
+  COMPLETE: "导入完成",
+  FAILED: "导入失败，请检查歌单内容",
+  PLAYLIST_DELETE: "目标歌单已删除",
+  PLAYLIST_FULL_SOME_SUCCESS: "歌单已满，仅部分歌曲导入成功",
+  PLAYLIST_FULL_NONE_SUCCESS: "歌单已满，没有歌曲导入成功",
+  RECOGNIZE_NO_SONGS: "没有识别到可导入的歌曲",
+};
+
+// 页面 id 用 encodeURIComponent 携带分类名，避免分类里的 / 和 & 干扰分隔符。
+function pageName(value) {
+  return encodeURIComponent(String(value));
+}
+
+function pageValue(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
+async function newAlbumsPage(area, offset) {
+  const data = await request("/api/album/new", { area, limit: PAGE_SIZE, offset, total: "true" });
+  if (!Array.isArray(data.albums)) throw new Error("网易云未返回有效的新碟列表");
+  const albums = data.albums.map(toAlbum);
+  const more = Number(data.total) > offset + albums.length ? `albums:${area}:${offset + albums.length}` : "";
+  return {
+    title: `新碟上架 · ${NEW_ALBUM_AREA_NAMES[area] || "全部"}`,
+    sections: [
+      { title: "地区", links: NEW_ALBUM_AREAS.map(([code, name]) => ({ title: name, page: `albums:${code}:0`, subtitle: code === area ? "当前" : "" })) },
+      { albums, empty: "暂时没有新碟", morePage: more },
+    ],
+  };
+}
+
+async function plazaTags() {
+  const data = await request("/api/playlist/hottags");
+  // 首页热标签已经够用，全部 70 个分类放在「全部分类」页。
+  return (data.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 16);
+}
+
+async function plazaPage(cat, order, offset) {
+  const data = await request("/api/playlist/list", { cat, order, limit: PAGE_SIZE, offset, total: "true" });
+  if (!Array.isArray(data.playlists)) throw new Error("网易云未返回有效的歌单列表");
+  const playlists = data.playlists.map(toPlaylist);
+  const more = data.more ? `plaza:${pageName(cat)}:${order}:${offset + playlists.length}` : "";
+  const sections = [{
+    title: "排序", links: [
+      { title: "最热", page: `plaza:${pageName(cat)}:hot:0`, subtitle: order === "hot" ? "当前" : "" },
+      { title: "最新", page: `plaza:${pageName(cat)}:new:0`, subtitle: order === "new" ? "当前" : "" },
+      { title: "全部分类", page: "plaza-cats" },
+    ],
+  }];
+  if (!offset) {
+    sections.push({ title: "热门分类", links: (await plazaTags()).map(name => ({ title: name, page: `plaza:${pageName(name)}:hot:0` })) });
+  }
+  sections.push({ playlists, empty: "暂时没有歌单", morePage: more });
+  return { title: `歌单广场 · ${cat}`, sections };
+}
+
+async function plazaCategoriesPage() {
+  const data = await request("/api/playlist/catalogue");
+  const names = data.categories || {};
+  const groups = new Map();
+  for (const item of data.sub || []) {
+    const group = names[item.category] || "其他";
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(item.name);
+  }
+  const sections = [{ title: "返回", links: [{ title: "歌单广场", page: "plaza" }] }];
+  for (const [title, categories] of groups) {
+    sections.push({ title, links: categories.filter(Boolean).map(name => ({ title: name, page: `plaza:${pageName(name)}:hot:0` })) });
+  }
+  return { title: "歌单分类", sections };
+}
+
+async function highQualityPage(cat, lasttime) {
+  const data = await request("/api/playlist/highquality/list", { cat, limit: PAGE_SIZE, lasttime, total: "true" });
+  if (!Array.isArray(data.playlists)) throw new Error("网易云未返回有效的精品歌单");
+  const playlists = data.playlists.map(toPlaylist);
+  const more = data.more && data.lasttime ? `highquality:${pageName(cat)}:${data.lasttime}` : "";
+  return { title: `精品歌单 · ${cat}`, sections: [{ playlists, empty: "暂时没有精品歌单", morePage: more }] };
+}
+
+async function newSongsPage() {
+  const data = await request("/api/personalized/newsong", { type: "recommend", limit: PAGE_SIZE });
+  const songs = (data.result || []).map(item => item.song).filter(item => item && item.id);
+  const tracks = (await songDetails(songs.map(item => item.id), songs)).map(toTrack);
+  return { title: "推荐新音乐", sections: [{ tracks, empty: "暂时没有推荐新音乐" }] };
+}
+
+// 关注新歌走 eapi 客户端接口，返回的是按歌手分组的新作品区块；
+// 这里把区块里的歌曲摊平，并用 publishTime 作为下一页游标。
+async function newReleasesPage(cursor) {
+  await requireAccount();
+  const activeSession = currentSession();
+  const generation = epoch;
+  const data = await eapi("/api/sub/artist/new/works/song-mv/list/v2", {
+    startTimestamp: String(cursor || Date.now()), sourceType: 1, limit: 10, firstRequest: !cursor,
+  }, { session: activeSession, keepSession: true });
+  checkAccountSession(activeSession, generation);
+  const payload = data.data || {};
+  const works = Array.isArray(payload.newWorks) ? payload.newWorks : [];
+  const songs = [];
+  const seen = new Set();
+  let capped = false;
+  for (const work of works) {
+    for (const song of work?.info?.songLists || []) {
+      const id = String(song?.id || "");
+      if (!id || seen.has(id)) continue;
+      // 专辑区块会内联整张专辑，限制首屏总曲目，避免一次返回上千首。
+      if (songs.length >= 300) { capped = true; break; }
+      seen.add(id);
+      songs.push(song);
+    }
+    if (capped) break;
+  }
+  const tracks = (await songDetails(songs.map(item => item.id), songs)).map(toTrack);
+  const last = works[works.length - 1];
+  const more = !capped && payload.hasMore && last?.publishTime ? `newreleases:${last.publishTime}` : "";
+  return {
+    title: "关注新歌", subtitle: "你关注的歌手的新作品",
+    sections: [{ tracks, empty: "关注的歌手暂时没有新作品", morePage: more }],
+  };
+}
+
+// 导入内容只能从插件设置里输入；页面只负责建任务、查状态，避免页面打开时
+// 无声地重复建任务，所以同一段内容只在第一次打开时创建。
+async function importPage(page) {
+  await requireAccount();
+  const source = settingValue("importPlaylist").trim();
+  if (!source) {
+    return {
+      title: "歌单导入",
+      sections: [{ title: "歌单导入", empty: "在插件设置里填写歌曲文字或歌单分享链接，再回到本页。" }],
+    };
+  }
+  const links = (source.match(/https?:\/\/[^\s<>"']+/g) || [])
+    .map(link => link.replace(/[，。；、！？」』】）]+$/, "")).slice(0, 10);
+  const stored = host.storage.get("importTask");
+  let taskId = stored && stored.source === source ? String(stored.taskId || "") : "";
+  if (!taskId || page.startsWith("import:new:")) {
+    const name = `MyGo 导入 ${new Date().toLocaleString()}`;
+    const songs = JSON.stringify(links.length
+      ? links.map(link => ({ name, type: "", url: encodeURI(link) }))
+      : [{ name, type: "", url: encodeURI(`rpc://playlist/import?text=${source}`) }]);
+    const created = await eapi("/api/playlist/import/name/task/create", {
+      playlistName: name, songs, importStarPlaylist: false, taskIdForLog: "",
+    }, { keepSession: true });
+    taskId = String(created.data?.taskId || created.taskId || "");
+    if (!taskId) throw new Error("网易云未返回导入任务编号，请稍后重试");
+    host.storage.set("importTask", { source, taskId });
+  }
+  const status = await eapi("/api/playlist/import/task/status/v2", {
+    taskIds: JSON.stringify([Number(taskId)]),
+  }, { keepSession: true });
+  const tasks = status.data?.tasks;
+  const row = Array.isArray(tasks) ? tasks.find(item => String(item.id) === taskId) : null;
+  const state = String(row?.status || "");
+  const message = row?.msg || IMPORT_MESSAGES[state] ||
+    (IMPORT_FINISHED.has(state) ? "导入已结束，请到「我的歌单」查看" : "任务已提交，等待网易云处理");
+  const actions = [];
+  if (row?.playlistId) actions.push({ title: "打开导入的歌单", page: `imported:${row.playlistId}` });
+  actions.push({ title: "刷新导入状态", page: `import:refresh:${Date.now()}`, subtitle: "稍后再查一次" });
+  actions.push({ title: "重新导入", page: `import:new:${Date.now()}`, subtitle: "用设置里的当前内容再建一个任务" });
+  return {
+    title: "歌单导入",
+    sections: [{ title: "导入状态", empty: message }, { title: "操作", links: actions }],
+  };
+}
+
+
 async function discoverySection() {
   try {
     return { title: "推荐歌单", playlists: await discoveryPlaylists() };
@@ -482,11 +659,19 @@ export async function home() {
         { title: "最近一周", subtitle: "听歌排行", page: "record:week" },
         { title: "所有时间", subtitle: "听歌排行", page: "record:all" },
         { title: "音乐云盘", subtitle: "我的云盘歌曲", page: "cloud:0" },
+        { title: "歌单导入", subtitle: "从文字或分享链接导入", page: "import" },
       ] },
       { title: "为你推荐", links: [
         { title: "每日推荐", subtitle: "每天更新，为你推荐好音乐", page: "daily", imageUrl: discoveryCover(0) },
         { title: "私人雷达", subtitle: "发现属于你的音乐", page: "radar", imageUrl: discoveryCover(1) },
         { title: "个性化歌单", subtitle: "网易云为你推荐的歌单", page: "recommendations", imageUrl: discoveryCover(2) },
+        { title: "推荐新音乐", subtitle: "新歌抢先听", page: "newsongs" },
+        { title: "关注新歌", subtitle: "你关注的歌手有新作品", page: "newreleases" },
+      ] },
+      { title: "发现", links: [
+        { title: "新碟上架", subtitle: "按地区浏览新专辑", page: "albums:ALL:0" },
+        { title: "歌单广场", subtitle: "按分类和热度找歌单", page: "plaza" },
+        { title: "精品歌单", subtitle: "编辑精选歌单", page: "highquality:全部:0" },
       ] },
       { title: "私人漫游", stations: stationList() },
       recommendations,
@@ -548,6 +733,33 @@ export async function browse({ page }) {
     const data = await request("/api/v1/discovery/recommend/resource");
     return { title: "个性化歌单", sections: [{ playlists: (data.recommend || []).map(toPlaylist) }] };
   }
+  if (page === "newsongs") return newSongsPage();
+  if (page === "newreleases" || page.startsWith("newreleases:")) {
+    const cursor = Number(page.split(":")[1] || 0);
+    return newReleasesPage(Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0);
+  }
+  if (page.startsWith("albums:")) {
+    const [, rawArea, rawOffset] = page.split(":");
+    const area = NEW_ALBUM_AREA_NAMES[rawArea] ? rawArea : "ALL";
+    return newAlbumsPage(area, pageOffset(Number(rawOffset)));
+  }
+  if (page === "plaza-cats") return plazaCategoriesPage();
+  if (page === "plaza") return plazaPage("全部", "hot", 0);
+  if (page.startsWith("plaza:")) {
+    const [, rawCat, rawOrder, rawOffset] = page.split(":");
+    const order = rawOrder === "new" ? "new" : "hot";
+    return plazaPage(pageValue(rawCat) || "全部", order, pageOffset(Number(rawOffset)));
+  }
+  if (page.startsWith("highquality:")) {
+    const [, rawCat, rawLast] = page.split(":");
+    const lasttime = Number(rawLast);
+    return highQualityPage(pageValue(rawCat) || "全部", Number.isSafeInteger(lasttime) && lasttime > 0 ? lasttime : 0);
+  }
+  if (page === "import" || page.startsWith("import:")) return importPage(page);
+  if (page.startsWith("imported:")) {
+    const found = await playlist({ id: page.slice("imported:".length) });
+    return { title: found.name, sections: [{ tracks: found.tracks }] };
+  }
   if (page !== "charts") throw fail("unsupported", "没有这个页面");
   const data = await request("/api/toplist/detail");
   return { title: "排行榜", sections: [{ playlists: (data.list || []).map(toPlaylist) }] };
@@ -584,6 +796,19 @@ export async function playlist({ id }) {
     result.description += `\n本版本载入前 ${PLAYLIST_LIMIT} 首（歌单共 ${source.trackCount} 首）。`;
   }
   return result;
+}
+
+// 歌单超过首屏上限时，宿主在歌单内搜不到歌可以按需取下一批。detail 的
+// GET 会一次给出全部 trackIds，所以这里只需切片，不必另找分页接口。
+export async function playlistTracks({ id, offset = 0 }) {
+  const data = await request("/api/v6/playlist/detail", { id: idOf(id), n: PLAYLIST_LIMIT });
+  if (!data.playlist) throw fail("unavailable", "歌单不存在或当前账号无权访问");
+  const source = data.playlist;
+  const all = (source.trackIds || source.tracks || []).map((track) => track.id);
+  const start = Math.max(0, Math.floor(Number(offset) || 0));
+  const ids = all.slice(start, start + PLAYLIST_PAGE_SIZE);
+  const tracks = (await songDetails(ids, source.tracks || [])).map(toTrack);
+  return { tracks, more: start + ids.length < all.length };
 }
 
 // Some subscription responses ignore offset. Recover via a larger prefix,

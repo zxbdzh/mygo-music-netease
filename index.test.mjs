@@ -153,6 +153,21 @@ test("playlist resolves trackIds beyond the preview and retains their order", as
   assert.deepEqual((await plugin.playlist({ id: "9" })).tracks.map((t) => t.id), ["3", "2", "1"]);
 });
 
+// 长歌单首屏只载入前一段；宿主按 offset 继续要时，批次从那里接着取。
+test("playlistTracks continues from the offset and says when the list ends", async () => {
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("playlist/detail")) {
+      return response({ code: 200, playlist: { id: 9, name: "List", trackCount: 3, tracks: [song(3)], trackIds: [{ id: 3 }, { id: 2 }, { id: 1 }] } });
+    }
+    const { data } = decode(init.body);
+    assert.deepEqual(JSON.parse(data.c).map((s) => s.id), [2, 1]);
+    return response({ code: 200, songs: [song(2), song(1)], privileges: [] });
+  });
+  const page = await plugin.playlistTracks({ id: "9", offset: 1 });
+  assert.deepEqual(page.tracks.map((t) => t.id), ["2", "1"]);
+  assert.equal(page.more, false);
+});
+
 // Previews and missing authorization must not be represented as full playback.
 test("stream rejects previews, unavailable tracks and unexpected download hosts", async () => {
   for (const audio of [
@@ -364,6 +379,10 @@ test("guests can discover entries but private recommendations ask for sign-in", 
   const { plugin } = await setup(async () => { calls++; return response({ code: 200, result: [] }); });
   const home = await plugin.home();
   assert.ok(home.sections.some(section => section.links?.some(link => link.page === "daily")));
+  const pages = home.sections.flatMap(section => section.links?.map(link => link.page) || []);
+  for (const page of ["import", "newsongs", "newreleases", "albums:ALL:0", "plaza", "highquality:全部:0"]) {
+    assert.ok(pages.includes(page), `home should link ${page}`);
+  }
   const stations = await plugin.stations();
   assert.equal(stations.length, 4);
   assert.ok(stations.every(station => station.description.includes("个性化服务")));
@@ -1509,3 +1528,99 @@ test("stopped reports a play that finished or ran most of the way", async () => 
 
 
 
+
+// P0 页面：新碟、歌单广场、推荐新音乐都应把接口数据映射成宿主可渲染的
+// albums/playlists/tracks，并带上正确的翻页游标。
+test("new albums page maps areas, albums and the offset cursor", async () => {
+  const { plugin } = await setup(async (url) => {
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("area"), "ZH");
+    assert.equal(query.get("offset"), "30");
+    return response({ code: 200, total: 40, albums: [
+      { id: 12, name: "New Album", picUrl: "http://p1.music.126.net/a.jpg", artists: [{ id: 5, name: "Artist" }], publishTime: 1700000000000 },
+      { id: 13, name: "Another", picUrl: "", artists: [], publishTime: 0 },
+    ] });
+  });
+  const page = await plugin.browse({ page: "albums:ZH:30" });
+  assert.equal(page.title, "新碟上架 · 华语");
+  assert.deepEqual(page.sections[0].links.map(link => link.page), ["albums:ALL:0", "albums:ZH:0", "albums:EA:0", "albums:KR:0", "albums:JP:0"]);
+  assert.deepEqual(page.sections[1].albums.map(album => album.id), ["12", "13"]);
+  assert.equal(page.sections[1].morePage, "albums:ZH:32");
+});
+
+test("playlist plaza maps categories, playlists and the next offset", async () => {
+  const { plugin } = await setup(async (url) => {
+    if (url.includes("hottags")) return response({ code: 200, tags: [{ name: "华语" }, { name: "摇滚" }] });
+    const query = new URL(url).searchParams;
+    assert.equal(query.get("cat"), "全部");
+    assert.equal(query.get("order"), "hot");
+    assert.equal(query.get("offset"), "0");
+    return response({ code: 200, more: true, playlists: [{ id: 9, name: "List", coverImgUrl: "", trackCount: 3 }] });
+  });
+  const page = await plugin.browse({ page: "plaza" });
+  assert.equal(page.title, "歌单广场 · 全部");
+  assert.deepEqual(page.sections[0].links.map(link => link.page), ["plaza:%E5%85%A8%E9%83%A8:hot:0", "plaza:%E5%85%A8%E9%83%A8:new:0", "plaza-cats"]);
+  assert.deepEqual(page.sections[1].links.map(link => link.page), ["plaza:%E5%8D%8E%E8%AF%AD:hot:0", "plaza:%E6%91%87%E6%BB%9A:hot:0"]);
+  assert.equal(page.sections[2].playlists[0].id, "9");
+  assert.equal(page.sections[2].morePage, "plaza:%E5%85%A8%E9%83%A8:hot:1");
+});
+
+test("recommended new songs map through details for privileges", async () => {
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("personalized/newsong")) return response({ code: 200, result: [{ song: song(1) }] });
+    const { path, data } = decode(init.body);
+    assert.equal(path, "/api/v3/song/detail");
+    assert.deepEqual(data.c, JSON.stringify([{ id: 1 }]));
+    return response({ code: 200, songs: [song(1)], privileges: [{ id: 1, st: 0, pl: 320000 }] });
+  });
+  const page = await plugin.browse({ page: "newsongs" });
+  assert.equal(page.title, "推荐新音乐");
+  assert.deepEqual(page.sections[0].tracks.map(track => track.id), ["1"]);
+  assert.equal(page.sections[0].tracks[0].unavailable, false);
+});
+
+test("followed artists' new songs flatten blocks and advance by publishTime", async () => {
+  const starts = [];
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    const { path, data } = decode(init.body);
+    if (path === "/api/sub/artist/new/works/song-mv/list/v2") {
+      starts.push({ timestamp: data.startTimestamp, first: data.firstRequest });
+      return response({ code: 200, data: {
+        hasMore: true,
+        newWorks: [{ publishTime: 111, info: { blockTitle: { artistName: "A" }, songLists: [song(1), song(2)] } }],
+      } });
+    }
+    assert.equal(path, "/api/v3/song/detail");
+    return response({ code: 200, songs: [song(1), song(2)], privileges: [] });
+  }, { cookies: { MUSIC_U: "synthetic-session" }, profile: null });
+  const first = await plugin.browse({ page: "newreleases" });
+  assert.deepEqual(first.sections[0].tracks.map(track => track.id), ["1", "2"]);
+  assert.equal(first.sections[0].morePage, "newreleases:111");
+  await plugin.browse({ page: "newreleases:111" });
+  assert.deepEqual(starts.map(item => item.first), [true, false]);
+  assert.equal(starts[1].timestamp, "111");
+});
+
+test("playlist import creates once, reports status and links the imported playlist", async () => {
+  let created = 0;
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    const { path, data } = decode(init.body);
+    if (path === "/api/playlist/import/name/task/create") {
+      created++;
+      assert.match(data.songs, /rpc:\/\/playlist\/import\?text=/);
+      return response({ code: 200, data: { taskId: 55 } });
+    }
+    assert.equal(path, "/api/playlist/import/task/status/v2");
+    assert.equal(data.taskIds, "[55]");
+    return response({ code: 200, data: { tasks: [{ id: 55, status: "COMPLETE", playlistId: 77, msg: "导入完成" }] } });
+  }, { cookies: { MUSIC_U: "synthetic-session" }, profile: null }, { importPlaylist: "Song One Artist" });
+  const page = await plugin.browse({ page: "import" });
+  assert.equal(page.sections[0].empty, "导入完成");
+  assert.deepEqual(page.sections[1].links.map(link => link.page), ["imported:77", page.sections[1].links[1].page, page.sections[1].links[2].page]);
+  assert.match(page.sections[1].links[1].page, /^import:refresh:/);
+  assert.match(page.sections[1].links[2].page, /^import:new:/);
+  await plugin.browse({ page: "import:refresh:1" });
+  assert.equal(created, 1);
+});

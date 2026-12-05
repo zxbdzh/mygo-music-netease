@@ -124,6 +124,8 @@
 
 ### P0 · 优先接入（插件可独立完成，1–3 天）
 
+> 2026-12-05 已在 0.5.0 落地全部 P0 组：新碟上架用 `/album/new`（覆盖 `/top/album`、`/album/newest`）；歌单广场用 `/playlist/list`、`/playlist/catalogue`、`/playlist/hottags`、`/playlist/highquality/list`（覆盖 `/top/playlist`、`/playlist/catlist`、`/playlist/hot`、`/playlist/highquality/tags`）；关注新歌用 eapi `/api/sub/artist/new/works/song-mv/list/v2`（`/artist/new/song`、`/artist/new/mv` 实测 404，播放全部不需要）；歌单导入用 `/playlist/import/name/task/create` 与 `/playlist/import/task/status/v2`；推荐新音乐用 `/personalized/newsong`。以下表项保留为接口对照记录。
+
 | 接口 | 名称 | 落地说明 |
 | --- | --- | --- |
 | `/playlist/catlist` | 歌单分类 | 分类筛选 + 精品歌单 |
