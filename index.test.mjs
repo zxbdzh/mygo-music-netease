@@ -1647,3 +1647,24 @@ test("high quality page keeps genre links and the lasttime cursor", async () => 
   const plain = await fallback.plugin.browse({ page: "highquality:全部:0" });
   assert.equal(plain.sections[1].playlists[0].id, "9");
 });
+
+// 页面输入优先于设置：用户粘贴的歌曲文字直接建任务，不必先存设置。
+test("playlist import takes text typed on the page", async () => {
+  let songs;
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    const { path, data } = decode(init.body);
+    if (path === "/api/playlist/import/name/task/create") {
+      songs = JSON.parse(data.songs);
+      return response({ code: 200, data: { taskId: 66 } });
+    }
+    assert.equal(path, "/api/playlist/import/task/status/v2");
+    return response({ code: 200, data: { tasks: [{ id: 66, status: "IMPORTING", playlistId: 0, msg: "" }] } });
+  }, { cookies: { MUSIC_U: "synthetic-session" }, profile: null });
+  const typed = "第一首 甲\n第二首 乙";
+  const page = await plugin.browse({ page: "import:input:" + encodeURIComponent(typed).replace(/%20/g, "+") });
+  assert.equal(page.sections[0].input.page, "import:input:{value}");
+  const url = decodeURIComponent(songs[0].url.replace("rpc://playlist/import?text=", ""));
+  assert.equal(url, typed);
+  assert.match(page.sections[0].empty, /正在匹配歌曲/);
+});

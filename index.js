@@ -485,6 +485,19 @@ function pageValue(value) {
   try { return decodeURIComponent(value); } catch { return value; }
 }
 
+// 宿主把输入值按 URL 查询转义后放进 page："+" 是空格，%2B 才是加号。
+function queryValue(value) {
+  try { return decodeURIComponent(String(value).replace(/\+/g, " ")); } catch { return value; }
+}
+
+// 导入页在宿主支持页面输入时直接填写；旧版宿主忽略 input，仍从设置读取。
+const IMPORT_INPUT = {
+  label: "歌曲文字或歌单链接",
+  placeholder: "每行「歌名 歌手」，或粘贴歌单分享链接（最多 10 个）",
+  submit: "导入",
+  page: "import:input:{value}",
+};
+
 async function newAlbumsPage(area, offset) {
   const data = await request("/api/album/new", { area, limit: PAGE_SIZE, offset, total: "true" });
   if (!Array.isArray(data.albums)) throw new Error("网易云未返回有效的新碟列表");
@@ -599,16 +612,15 @@ async function newReleasesPage(cursor) {
   };
 }
 
-// 导入内容只能从插件设置里输入；页面只负责建任务、查状态，避免页面打开时
-// 无声地重复建任务，所以同一段内容只在第一次打开时创建。
-async function importPage(page) {
+// 导入内容优先用页面输入，旧版宿主没有输入行时退回插件设置。
+// 页面只负责建任务、查状态，避免打开时无声地重复建任务，同一段内容只建一次。
+async function importPage(page, text) {
   await requireAccount();
-  const source = settingValue("importPlaylist").trim();
+  const source = String(text || settingValue("importPlaylist")).trim();
+  const sections = [{ input: IMPORT_INPUT }];
   if (!source) {
-    return {
-      title: "歌单导入",
-      sections: [{ empty: "在插件设置里填写歌曲文字或歌单分享链接，再回到本页。" }],
-    };
+    sections[0].empty = "粘贴歌曲文字或歌单分享链接，点「导入」开始。旧版宿主可在插件设置里填写。";
+    return { title: "歌单导入", sections };
   }
   const links = (source.match(/https?:\/\/[^\s<>"']+/g) || [])
     .map(link => link.replace(/[，。；、！？」』】）]+$/, "")).slice(0, 10);
@@ -637,11 +649,11 @@ async function importPage(page) {
   const actions = [];
   if (row?.playlistId) actions.push({ title: "打开导入的歌单", page: `imported:${row.playlistId}` });
   actions.push({ title: "刷新导入状态", page: `import:refresh:${Date.now()}`, subtitle: "稍后再查一次" });
-  actions.push({ title: "重新导入", page: `import:new:${Date.now()}`, subtitle: "用设置里的当前内容再建一个任务" });
-  return {
-    title: "歌单导入",
-    sections: [{ title: "导入状态", empty: message }, { title: "操作", links: actions }],
-  };
+  actions.push({ title: "重新导入", page: `import:new:${Date.now()}`, subtitle: "用当前内容再建一个任务" });
+  sections[0].title = "导入状态";
+  sections[0].empty = message;
+  sections.push({ title: "操作", links: actions });
+  return { title: "歌单导入", sections };
 }
 
 
@@ -764,6 +776,7 @@ export async function browse({ page }) {
     const lasttime = Number(rawLast);
     return highQualityPage(pageValue(rawCat) || "全部", Number.isSafeInteger(lasttime) && lasttime > 0 ? lasttime : 0);
   }
+  if (page.startsWith("import:input:")) return importPage(page, queryValue(page.slice("import:input:".length)));
   if (page === "import" || page.startsWith("import:")) return importPage(page);
   if (page.startsWith("imported:")) {
     const found = await playlist({ id: page.slice("imported:".length) });
