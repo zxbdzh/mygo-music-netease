@@ -455,6 +455,28 @@ export async function similar({ id }) {
   return (await songDetails(songs.map((song) => song.id), songs)).map(toTrack);
 }
 
+// 官方 copyright 接口只回原曲信息，没有候选列表；改用同名搜索找翻唱、Live
+// 等版本。先去掉括号后缀和标点再比对，避免把同专辑的其他歌当成版本。
+function titleBase(value) {
+  return String(value || "").toLowerCase()
+    .replace(/[（(\[【][^）)\]】]*[）)\]】]/g, "")
+    .replace(/[\s\p{P}\p{S}]/gu, "");
+}
+
+export async function alternatives({ id }) {
+  const [song] = await songDetails([id], [], { keepSession: true });
+  if (!song) return [];
+  const data = await request("/api/cloudsearch/pc", {
+    s: song.name, type: 1, limit: PAGE_SIZE, offset: 0, total: "true",
+  });
+  const base = titleBase(song.name);
+  const candidates = (data.result?.songs || [])
+    .filter(item => String(item.id) !== String(id) && base && titleBase(item.name) === base);
+  if (!candidates.length) return [];
+  // 同名版本可能很多，取前 20 个足够宿主弹层展示。
+  return (await songDetails(candidates.slice(0, 20).map(item => item.id), candidates.slice(0, 20), { keepSession: true })).map(toTrack);
+}
+
 async function discoveryPlaylists() {
   const data = await request("/api/personalized/playlist", { limit: 24 });
   const playlists = (data.result || []).map(toPlaylist);
@@ -829,8 +851,40 @@ async function styleDailyPage() {
   return {
     title: "每日风格推荐",
     subtitle: tags.length ? `按你设置的风格：${tags.map(tag => tag.tagName).join("、")}` : "",
-    sections: [{ tracks, empty: "今天还没有风格推荐" }],
+    sections: [
+      { tracks, empty: "今天还没有风格推荐" },
+      { links: [{ title: "设置风格", page: "style-daily-config" }] },
+    ],
   };
+}
+
+// 配置页用筛选条展示每个分类下的风格；点一下即按该分类保存。
+async function styleConfigPage() {
+  await requireAccount();
+  const [configs, current] = await Promise.all([
+    eapi("/api/homepage/daily/song/config/get", {}, { keepSession: true }),
+    eapi("/api/homepage/category/daily/song/list", {}, { keepSession: true }),
+  ]);
+  const selected = new Set((current.data?.tags?.tagVOList || []).map(tag => String(tag.tagId)));
+  const sections = (configs.data?.categorys || []).map(category => ({
+    title: category.categoryName || "风格",
+    filters: (category.tagVOList || []).map(tag => ({
+      title: tag.tagName,
+      page: `style-daily-set:${tag.categoryId || category.categoryId}:${tag.tagId}`,
+      active: selected.has(String(tag.tagId)),
+    })),
+  })).filter(section => section.filters.length);
+  sections.push({ links: [{ title: "返回每日风格推荐", page: "style-daily" }] });
+  return { title: "每日风格推荐设置", subtitle: "点一个风格即保存，每天按它生成推荐", sections };
+}
+
+async function styleConfigSave(categoryId, tagId) {
+  if (!/^\d+$/.test(categoryId) || !/^\d+$/.test(tagId)) throw fail("unsupported", "没有这个页面");
+  await requireAccount();
+  await eapi("/api/homepage/daily/song/tag/save", {
+    tags: JSON.stringify({ tagIds: [Number(tagId)], categoryId: Number(categoryId) }),
+  }, { keepSession: true });
+  return styleConfigPage();
 }
 
 async function privateDjPage() {
@@ -849,7 +903,15 @@ async function privateDjPage() {
 
 async function difmPage() {
   await requireAccount();
-  const data = await request("/api/dj/difm/all/style/channel", { sources: "[0]" });
+  const [data, subscribed] = await Promise.all([
+    request("/api/dj/difm/all/style/channel", { sources: "[0]" }),
+    request("/api/dj/difm/subscribe/channels/get", {}, { keepSession: true }).catch(() => null),
+  ]);
+  const favorites = (subscribed?.data?.list || []).map(channel => ({
+    title: channel.chineseName || channel.name || "频道",
+    page: `difm:${channel.id}`,
+    imageUrl: artworkURL(channel.cover),
+  }));
   const sections = (data.data?.list || []).map(category => ({
     title: category.chineseName || category.name || "DIFM 电台",
     links: (category.channels || []).map(channel => ({
@@ -858,6 +920,7 @@ async function difmPage() {
       imageUrl: artworkURL(channel.cover),
     })),
   })).filter(section => section.links.length);
+  if (favorites.length) sections.unshift({ title: "我的收藏", links: favorites });
   if (!sections.length) sections.push({ empty: "暂时没有 DIFM 频道" });
   return { title: "DIFM 电台", subtitle: "按风格持续播放", sections };
 }
@@ -889,7 +952,10 @@ async function difmChannelPage(channelId) {
   if (!/^\d+$/.test(channelId)) throw fail("unsupported", "没有这个页面");
   await requireAccount();
   // 这个接口一次只给 5 首，同一频道重复请求返回同一批，没有翻页。
-  const data = await request("/api/dj/difm/playing/tracks/list", { limit: 5, source: 0, channelId });
+  const [data, subscribed] = await Promise.all([
+    request("/api/dj/difm/playing/tracks/list", { limit: 5, source: 0, channelId }),
+    request("/api/dj/difm/subscribe/channels/get", {}, { keepSession: true }).catch(() => null),
+  ]);
   const list = data.data?.list || [];
   rememberDifmTracks(list, channelId);
   const tracks = list.map(item => ({
@@ -898,7 +964,22 @@ async function difmChannelPage(channelId) {
     album: { id: "", name: "", imageUrl: artworkURL(item.cover) },
     duration: (item.duration || 0) * 1000, url: `${SITE}/song?id=${item.id}`, unavailable: false,
   }));
-  return { title: "DIFM 电台", sections: [{ tracks, empty: "这个频道暂时没有可播放的曲目" }] };
+  const saved = (subscribed?.data?.list || []).some(channel => String(channel.id) === String(channelId));
+  return {
+    title: "DIFM 电台",
+    sections: [
+      { tracks, empty: "这个频道暂时没有可播放的曲目" },
+      { links: [{ title: saved ? "取消收藏频道" : "收藏频道", page: `difm-fav:${channelId}:${saved ? "off" : "on"}` }] },
+    ],
+  };
+}
+
+async function difmFavorite(channelId, action) {
+  if (!/^\d+$/.test(channelId)) throw fail("unsupported", "没有这个页面");
+  await requireAccount();
+  await eapi(action === "off" ? "/api/dj/difm/channel/unsubscribe" : "/api/dj/difm/channel/subscribe",
+    { id: channelId }, { keepSession: true });
+  return difmChannelPage(channelId);
 }
 
 async function difmStream(id, channelId) {
@@ -1032,6 +1113,16 @@ export async function home() {
   return {
     title: "发现音乐", subtitle: "网易云音乐 · 发现喜欢的音乐",
     sections: [
+      { title: "快捷入口", circles: true, links: [
+        { title: "每日推荐", page: "daily", imageUrl: discoveryCover(0) },
+        { title: "排行榜", page: "charts" },
+        { title: "歌单广场", page: "plaza" },
+        { title: "新歌速递", page: "topsongs:0" },
+        { title: "歌手", page: "artists:-1:-1:0" },
+        { title: "曲风", page: "styles" },
+        { title: "DIFM 电台", page: "difm" },
+        { title: "热搜", page: "hotsearch" },
+      ] },
       { title: "我的音乐", links: [
         { title: "最近一周", subtitle: "听歌排行", page: "record:week" },
         { title: "所有时间", subtitle: "听歌排行", page: "record:all" },
@@ -1159,8 +1250,17 @@ export async function browse({ page }) {
   if (page === "styles") return stylesPage();
   if (page.startsWith("style:")) return stylePage(page.slice("style:".length));
   if (page === "style-daily") return styleDailyPage();
+  if (page === "style-daily-config") return styleConfigPage();
+  if (page.startsWith("style-daily-set:")) {
+    const [, categoryId, tagId] = page.split(":");
+    return styleConfigSave(categoryId, tagId);
+  }
   if (page === "aidj") return privateDjPage();
   if (page === "difm") return difmPage();
+  if (page.startsWith("difm-fav:")) {
+    const [, channelId, action] = page.split(":");
+    return difmFavorite(channelId, action);
+  }
   if (page.startsWith("difm:")) return difmChannelPage(page.slice("difm:".length));
   if (page.startsWith("import:input:")) return importPage(page, queryValue(page.slice("import:input:".length)));
   if (page === "import" || page.startsWith("import:")) return importPage(page);

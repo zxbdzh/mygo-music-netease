@@ -1778,12 +1778,52 @@ test("daily style and private DJ pages use the signed-in account", async () => {
   assert.equal(dj.sections[0].tracks[0].id, "9");
 });
 
+// 其他版本用同名搜索找翻唱/Live，同名的原曲和不同名的结果都排除。
+test("alternatives search the same title and drop the original", async () => {
+  const songs = {
+    1: { id: 1, name: "Fix Song", ar: [{ id: 5, name: "Fix Artist" }], al: { id: 6, name: "Fix Album" }, dt: 269000 },
+    2: { id: 2, name: "Fix Song (Live)", ar: [{ id: 5, name: "Fix Artist" }], al: { id: 7, name: "Live Album" }, dt: 280000 },
+    3: { id: 3, name: "Other Song", ar: [{ id: 5, name: "Fix Artist" }], al: { id: 6, name: "Fix Album" }, dt: 223000 },
+  };
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("cloudsearch")) return response({ code: 200, result: { songs: [songs[2], songs[1], songs[3]] } });
+    const { data } = decode(init.body);
+    const ids = JSON.parse(data.c).map(item => item.id);
+    return response({ code: 200, songs: ids.map(id => songs[id]), privileges: [] });
+  });
+  const tracks = await plugin.alternatives({ id: "1" });
+  assert.deepEqual(tracks.map(track => track.id), ["2"]);
+});
+
+// 风格设置页按分类列出风格，点一个即保存该分类的选择。
+test("daily style settings save one tag per category", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  let saved = null;
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("daily/song/config/get")) return response({ code: 200, data: { categorys: [
+      { categoryId: 5000, categoryName: "场景", tagVOList: [{ categoryId: 5000, tagId: 50001, tagName: "学习" }, { categoryId: 5000, tagId: 50002, tagName: "通勤" }] },
+    ] } });
+    if (url.includes("daily/song/list")) return response({ code: 200, data: { tags: { tagVOList: [{ tagId: 50002, tagName: "通勤" }] }, dailySongs: [] } });
+    const { path, data } = decode(init.body);
+    assert.equal(path, "/api/homepage/daily/song/tag/save");
+    saved = JSON.parse(data.tags);
+    return response({ code: 200, data: {} });
+  }, session);
+  const page = await plugin.browse({ page: "style-daily-config" });
+  assert.deepEqual(page.sections[0].filters.map(link => link.page), ["style-daily-set:5000:50001", "style-daily-set:5000:50002"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.active), [false, true]);
+  await plugin.browse({ page: "style-daily-set:5000:50001" });
+  assert.deepEqual(saved, { tagIds: [50001], categoryId: 5000 });
+});
+
 // DIFM 频道列表点进频道后，曲目取流用的是频道重新下发的带签名直链。
 test("DIFM channels open and stream their direct audio", async () => {
   const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
   const picture = "https://p1.music.126.net/channel.jpg";
   const { plugin } = await setup(async (url) => {
     if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("difm/subscribe/channels/get")) return response({ code: 200, data: { total: 0, list: [] } });
     if (url.includes("difm/all/style/channel")) return response({ code: 200, data: { list: [{
       id: 1020, name: "New", chineseName: "最新电音",
       channels: [{ id: 10505, name: "Deep Progressive House", cover: picture }],
@@ -1799,9 +1839,28 @@ test("DIFM channels open and stream their direct audio", async () => {
   assert.deepEqual(channels.sections[0].links.map(link => link.page), ["difm:10505"]);
   const channel = await plugin.browse({ page: "difm:10505" });
   assert.equal(channel.sections[0].tracks[0].duration, 401000);
+  assert.equal(channel.sections[1].links[0].page, "difm-fav:10505:on");
   const audio = await plugin.stream({ id: "246894728", quality: "high" });
   assert.equal(audio.type, "mp3");
   assert.match(audio.url, /^https:\/\/m7\.music\.126\.net\/britannia\.mp3/);
+});
+
+// 收藏频道写接口带上频道 id，保存后回到频道页显示取消收藏。
+test("DIFM channel favorite saves through the eapi write", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  let subscribed = false;
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("difm/subscribe/channels/get")) return response({ code: 200, data: { total: subscribed ? 1 : 0, list: subscribed ? [{ id: 10505, name: "Channel" }] : [] } });
+    if (url.includes("difm/playing/tracks/list")) return response({ code: 200, data: { list: [] } });
+    const { path, data } = decode(init.body);
+    assert.equal(path, "/api/dj/difm/channel/subscribe");
+    assert.equal(data.id, "10505");
+    subscribed = true;
+    return response({ code: 200, data: {} });
+  }, session);
+  const page = await plugin.browse({ page: "difm-fav:10505:on" });
+  assert.equal(page.sections[1].links[0].title, "取消收藏频道");
 });
 
 // 歌手页在专辑之后追加相似歌手区块；接口失败时也不影响歌手本身。
