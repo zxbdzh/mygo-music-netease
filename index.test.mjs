@@ -1543,7 +1543,8 @@ test("new albums page maps areas, albums and the offset cursor", async () => {
   });
   const page = await plugin.browse({ page: "albums:ZH:30" });
   assert.equal(page.title, "新碟上架 · 华语");
-  assert.deepEqual(page.sections[0].links.map(link => link.page), ["albums:ALL:0", "albums:ZH:0", "albums:EA:0", "albums:KR:0", "albums:JP:0"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.page), ["albums:ALL:0", "albums:ZH:0", "albums:EA:0", "albums:KR:0", "albums:JP:0"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.active), [false, true, false, false, false]);
   assert.deepEqual(page.sections[1].albums.map(album => album.id), ["12", "13"]);
   assert.equal(page.sections[1].morePage, "albums:ZH:32");
 });
@@ -1559,8 +1560,10 @@ test("playlist plaza maps categories, playlists and the next offset", async () =
   });
   const page = await plugin.browse({ page: "plaza" });
   assert.equal(page.title, "歌单广场 · 全部");
-  assert.deepEqual(page.sections[0].links.map(link => link.page), ["plaza:%E5%85%A8%E9%83%A8:hot:0", "plaza:%E5%85%A8%E9%83%A8:new:0", "plaza-cats"]);
-  assert.deepEqual(page.sections[1].links.map(link => link.page), ["plaza:%E5%8D%8E%E8%AF%AD:hot:0", "plaza:%E6%91%87%E6%BB%9A:hot:0"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.page), ["plaza:%E5%85%A8%E9%83%A8:hot:0", "plaza:%E5%85%A8%E9%83%A8:new:0", "plaza-cats"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.active), [true, false, undefined]);
+  assert.deepEqual(page.sections[1].filters.map(link => link.page), ["plaza:%E5%8D%8E%E8%AF%AD:hot:0", "plaza:%E6%91%87%E6%BB%9A:hot:0"]);
+  assert.deepEqual(page.sections[1].filters.map(link => link.active), [false, false]);
   assert.equal(page.sections[2].playlists[0].id, "9");
   assert.equal(page.sections[2].morePage, "plaza:%E5%85%A8%E9%83%A8:hot:1");
 });
@@ -1627,7 +1630,7 @@ test("playlist import creates once, reports status and links the imported playli
 
 // High-quality playlists offer tag links and keep the lasttime cursor, and a
 // failing tag request must not hide the playlists.
-test("high quality page keeps genre links and the lasttime cursor", async () => {
+test("high quality page keeps genre filters and the lasttime cursor", async () => {
   const { plugin } = await setup(async (url) => {
     if (url.includes("highquality/tags")) return response({ code: 200, tags: [{ name: "华语" }, { name: "摇滚" }] });
     const query = new URL(url).searchParams;
@@ -1636,7 +1639,8 @@ test("high quality page keeps genre links and the lasttime cursor", async () => 
     return response({ code: 200, more: true, lasttime: 300, playlists: [{ id: 9, name: "List", coverImgUrl: "", trackCount: 3 }] });
   });
   const page = await plugin.browse({ page: "highquality:华语:500" });
-  assert.deepEqual(page.sections[0].links.map(link => link.page), ["highquality:%E5%8D%8E%E8%AF%AD:0", "highquality:%E6%91%87%E6%BB%9A:0"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.page), ["highquality:%E5%8D%8E%E8%AF%AD:0", "highquality:%E6%91%87%E6%BB%9A:0"]);
+  assert.deepEqual(page.sections[0].filters.map(link => link.active), [true, false]);
   assert.equal(page.sections[1].playlists[0].id, "9");
   assert.equal(page.sections[1].morePage, "highquality:%E5%8D%8E%E8%AF%AD:300");
 
@@ -1645,6 +1649,8 @@ test("high quality page keeps genre links and the lasttime cursor", async () => 
     return response({ code: 200, more: false, playlists: [{ id: 9, name: "List", coverImgUrl: "", trackCount: 3 }] });
   });
   const plain = await fallback.plugin.browse({ page: "highquality:全部:0" });
+  assert.deepEqual(plain.sections[0].filters.map(link => link.title), ["全部"]);
+  assert.equal(plain.sections[0].filters[0].active, true);
   assert.equal(plain.sections[1].playlists[0].id, "9");
 });
 

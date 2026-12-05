@@ -506,7 +506,7 @@ async function newAlbumsPage(area, offset) {
   return {
     title: `新碟上架 · ${NEW_ALBUM_AREA_NAMES[area] || "全部"}`,
     sections: [
-      { title: "地区", links: NEW_ALBUM_AREAS.map(([code, name]) => ({ title: name, page: `albums:${code}:0`, subtitle: code === area ? "当前" : "" })) },
+      { title: "地区", filters: NEW_ALBUM_AREAS.map(([code, name]) => ({ title: name, page: `albums:${code}:0`, active: code === area })) },
       { albums, empty: "暂时没有新碟", morePage: more },
     ],
   };
@@ -524,14 +524,14 @@ async function plazaPage(cat, order, offset) {
   const playlists = data.playlists.map(toPlaylist);
   const more = data.more ? `plaza:${pageName(cat)}:${order}:${offset + playlists.length}` : "";
   const sections = [{
-    title: "排序", links: [
-      { title: "最热", page: `plaza:${pageName(cat)}:hot:0`, subtitle: order === "hot" ? "当前" : "" },
-      { title: "最新", page: `plaza:${pageName(cat)}:new:0`, subtitle: order === "new" ? "当前" : "" },
+    title: "排序", filters: [
+      { title: "最热", page: `plaza:${pageName(cat)}:hot:0`, active: order === "hot" },
+      { title: "最新", page: `plaza:${pageName(cat)}:new:0`, active: order === "new" },
       { title: "全部分类", page: "plaza-cats" },
     ],
   }];
   if (!offset) {
-    sections.push({ title: "热门分类", links: (await plazaTags()).map(name => ({ title: name, page: `plaza:${pageName(name)}:hot:0` })) });
+    sections.push({ title: "热门分类", filters: (await plazaTags()).map(name => ({ title: name, page: `plaza:${pageName(name)}:hot:0`, active: name === cat })) });
   }
   sections.push({ playlists, empty: "暂时没有歌单", morePage: more });
   return { title: `歌单广场 · ${cat}`, sections };
@@ -562,10 +562,12 @@ async function highQualityPage(cat, lasttime) {
   if (!Array.isArray(data.playlists)) throw new Error("网易云未返回有效的精品歌单");
   const playlists = data.playlists.map(toPlaylist);
   const more = data.more && data.lasttime ? `highquality:${pageName(cat)}:${data.lasttime}` : "";
+  const genres = (tags.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 5);
+  // 默认的「全部」或当前分类可能不在热门标签里，仍要显示当前选择。
+  if (!genres.includes(cat)) genres.unshift(cat);
   const sections = [{
     title: "精品分类",
-    links: (tags.tags || []).map(tag => tag.name).filter(Boolean).slice(0, 5)
-      .map(name => ({ title: name, page: `highquality:${pageName(name)}:0`, subtitle: name === cat ? "当前" : "" })),
+    filters: genres.map(name => ({ title: name, page: `highquality:${pageName(name)}:0`, active: name === cat })),
   }, { playlists, empty: "暂时没有精品歌单", morePage: more }];
   return { title: `精品歌单 · ${cat}`, sections };
 }
