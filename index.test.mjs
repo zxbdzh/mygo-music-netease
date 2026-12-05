@@ -834,10 +834,14 @@ test("weekly and all-time records use distinct server types and retain rank orde
   const {plugin}=await setup(async url=>{
     if(url.includes('account/get'))return response({code:200,profile:{userId:8,nickname:'Fixture'}});
     const type=Number(new URL(url).searchParams.get('type'));types.push(type);
-    return response({code:200,[type===1?'weekData':'allData']:[{song:song(2)},{song:song(1)}]});
+    return response({code:200,[type===1?'weekData':'allData']:[{playCount:12,song:song(2)},{playCount:3,song:song(1)}]});
   },{cookies:{MUSIC_U:'synthetic-session'},profile:null});
   for(const page of ['record:week','record:all'])assert.deepEqual((await plugin.browse({page})).sections[0].tracks.map(t=>t.id),['2','1']);
-  assert.deepEqual(types,[1,0]);
+  // 排行接口的播放次数随曲目带给宿主。
+  const [first]=(await plugin.browse({page:'record:week'})).sections[0].tracks;
+  assert.equal(first.playCount,12);
+  assert.deepEqual(types,[1,0,1]);
+  assert.equal((await plugin.recent())[1].playCount,3);
 });
 
 test("hot comments and chronological pagination never skip or duplicate comments", async () => {

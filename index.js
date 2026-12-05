@@ -1190,7 +1190,8 @@ async function recordTracks(profile, week) {
   const data = await request("/api/v1/play/record", { uid: profile.id, type: week ? 1 : 0 }, { keepSession: true });
   const entries = data[week ? "weekData" : "allData"];
   if (!Array.isArray(entries)) throw new Error("网易云未返回有效的听歌排行");
-  return entries.filter(item => item.song?.id).map(item => toTrack(item.song));
+  // 排行接口同时给出每首的播放次数，宿主在时长旁显示。
+  return entries.filter(item => item.song?.id).map(item => ({ ...toTrack(item.song), playCount: Number(item.playCount) || 0 }));
 }
 
 export async function recent() {
