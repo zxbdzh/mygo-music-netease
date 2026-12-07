@@ -1888,7 +1888,7 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
       const { data } = decode(init.body);
       return response({ code: 200, songs: JSON.parse(data.c).map(item => detailSong(item.id)), privileges: [] });
     }
-    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600000 } });
+    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600 } });
     if (url.includes("listen/data/today/song/play/rank")) return response({ code: 200, data: { songDTOs: [
       { songId: 9, songName: "Song 9", artists: [{ artistId: 5, artistName: "Artist" }], picUrl: "https://p1.music.126.net/9.jpg" },
     ] } });
@@ -1899,8 +1899,11 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
     } });
     if (url.includes("listen/data/realtime/report")) {
       const { data } = decode(init.body);
-      const days = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"]
-        .map((period, index) => ({ period, duration: index === 6 ? 60 : 0 }));
+      // 实时报告和每日分布都是分钟；最后一天对齐到本地今天，验证「今天」取当日明细。
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const days = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", today]
+        .map(period => ({ period, duration: period === today ? 35 : 0 }));
       return response({ code: 200, data: { type: data.type, listenTimeDistributionBlock: {
         playDuration: data.type === "week" ? 120 : 300,
         listenDays: data.type === "week" ? 2 : 3,
@@ -1908,7 +1911,7 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
       } } });
     }
     if (url.includes("listen/data/year/report")) return response({ code: 200, data: {
-      displayYear: 2025, yearItems: [{ year: 2025, playNum: 100, playDuration: 3600000 }],
+      displayYear: 2025, yearItems: [{ year: 2025, playNum: 100, playDuration: 7380 }],
     } });
     if (url.includes("listen/data/report")) {
       const { data } = decode(init.body);
@@ -1918,7 +1921,7 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
         type: "week", startTime: data.endTime - 7 * 86400000, endTime: data.endTime,
         listenTimeBlock: {
           sections: [
-            { type: "totalPlayWeek", field: "本周共听", valueA: "30", textB: "生活需要音乐" },
+            { type: "totalPlayWeek", field: "本周共听", valueA: "6", textB: "生活需要音乐" },
             { type: "maxPlayWeek", field: "听歌最久", valueA: data.endTime, textB: "共收听30分钟" },
           ],
           circleTimePeriodDurations: [{ period: "afternoon", duration: 20 }],
@@ -1942,15 +1945,22 @@ test("listening footprint maps totals, ranks, years and the latest report", asyn
     assert.ok(kinds.includes(kind), `missing ${kind}`);
   }
   const total = page.sections.find(section => section.title === "总收听");
+  // total 和年度按秒；周/月实时报告与每日分布按分钟。
   assert.equal(total.stats[0].value, "1 小时");
+  assert.equal(total.stats[1].value, "35 分钟");
+  assert.equal(total.stats[2].value, "2 小时");
+  assert.equal(total.stats[3].value, "5 小时");
   assert.equal(page.sections.find(section => section.title === "今日收听").tracks[0].id, "9");
   assert.equal(page.sections.find(section => section.title === "本月排行").tracks[0].playCount, 12);
   assert.equal(page.sections.find(section => section.title === "年度足迹").bars[0].label, "2025");
+  assert.equal(page.sections.find(section => section.title === "年度足迹").bars[0].text, "100 次 · 2 小时 3 分");
+  // 每日分布按分钟：今天 35 分钟。
+  assert.equal(page.sections.find(section => section.title === "本周分布").bars.at(-1).text, "35 分钟");
   // 月分布跨周会出现两个同名的星期，标签改用日期。
   assert.equal(page.sections.find(section => section.title === "本月分布").bars[0].label, "11月23日");
   const report = page.sections.find(section => section.title.startsWith("最近报告"));
   assert.ok(report, "the latest non-empty weekly report is shown");
-  assert.ok(report.stats.some(stat => stat.label === "本周共听" && stat.value === "30 分钟"));
+  assert.ok(report.stats.some(stat => stat.label === "本周共听" && stat.value === "6 天"));
   assert.ok(report.stats.some(stat => stat.label === "最多收听" && stat.value === "Song 10" && stat.kind === "song"));
   assert.ok(report.bars.some(bar => bar.label === "下午" && bar.value === 20));
 });
@@ -1960,7 +1970,7 @@ test("listening footprint falls back when blocks fail", async () => {
   const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
   const { plugin } = await setup(async url => {
     if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
-    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600000 } });
+    if (url.includes("listen/data/total")) return response({ code: 200, data: { totalDuration: 3600 } });
     if (url.includes("listen/data")) return response({ code: 500, message: "no" });
     return response({ code: 200, result: [] });
   }, session);

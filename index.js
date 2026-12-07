@@ -1002,11 +1002,12 @@ const LISTEN_PERIOD_NAMES = {
   afternoon: "下午", night: "夜晚", deep_night: "深夜",
 };
 
-// 听歌数据里时长单位不统一：总时长和年度是毫秒，实时报告是秒。
-function listenDuration(ms) {
-  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.round(seconds / 60);
+// 听歌数据里时长单位不统一：总时长（totalDuration）和年度（yearItems[].playDuration）按秒，
+// 周/月实时报告（playDuration）与每日分布（durationDetails[].duration）按分钟。
+function listenDuration(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total < 60) return `${total} 秒`;
+  const minutes = Math.round(total / 60);
   if (minutes < 60) return `${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
@@ -1043,8 +1044,8 @@ function listenMonthLabel(period) {
 
 function listenBars(details, labelOf = listenDayLabel) {
   return (details || []).map(day => {
-    const seconds = Number(day.duration) || 0;
-    return { label: labelOf(day.period), value: seconds, text: listenDuration(seconds * 1000) };
+    const minutes = Number(day.duration) || 0;
+    return { label: labelOf(day.period), value: minutes, text: listenDuration(minutes * 60) };
   });
 }
 
@@ -1070,7 +1071,7 @@ async function listenPage() {
   const monthBlock = month?.data?.listenTimeDistributionBlock;
   const weekDays = weekBlock?.durationDetails || [];
   const monthDays = monthBlock?.durationDetails || [];
-  const todaySeconds = Number(weekDays.find(day => day.period === localDateKey())?.duration) || 0;
+  const todayMinutes = Number(weekDays.find(day => day.period === localDateKey())?.duration) || 0;
   const totalDuration = Number(total?.data?.totalDuration) || 0;
 
   const todayItems = today?.data?.songDTOs || [];
@@ -1096,9 +1097,9 @@ async function listenPage() {
     kind: "listen.total",
     stats: [
       { label: "累计", value: listenDuration(totalDuration) },
-      { label: "今天", value: listenDuration(todaySeconds * 1000) },
-      { label: "本周", value: listenDuration((Number(weekBlock?.playDuration) || 0) * 1000), hint: `听了 ${Number(weekBlock?.listenDays) || 0} 天` },
-      { label: "本月", value: listenDuration((Number(monthBlock?.playDuration) || 0) * 1000), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
+      { label: "今天", value: listenDuration(todayMinutes * 60) },
+      { label: "本周", value: listenDuration((Number(weekBlock?.playDuration) || 0) * 60), hint: `听了 ${Number(weekBlock?.listenDays) || 0} 天` },
+      { label: "本月", value: listenDuration((Number(monthBlock?.playDuration) || 0) * 60), hint: `听了 ${Number(monthBlock?.listenDays) || 0} 天` },
     ],
   }];
   if (todayTracks.length) sections.push({ title: "今日收听", kind: "listen.today", tracks: todayTracks });
@@ -1119,7 +1120,8 @@ async function listenPage() {
     const stats = [];
     for (const item of report.listenTimeBlock?.sections || []) {
       if (item.type === "totalPlayWeek") {
-        stats.push({ label: item.field || "本周共听", value: `${item.valueA || "0"} 分钟`, hint: item.textB || "" });
+        // valueA 是本周有收听记录的天数，不是分钟。
+        stats.push({ label: item.field || "本周共听", value: `${item.valueA || "0"} 天`, hint: item.textB || "" });
       } else if (item.type === "maxPlayWeek" || item.type === "maxBpm") {
         stats.push({ label: item.field || "本周", value: item.textB || "", hint: listenDate(item.valueA) });
       }
