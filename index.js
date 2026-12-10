@@ -1081,8 +1081,9 @@ async function topArtistsFromTracks(tracks, limit = 6) {
   await Promise.all(items.map(async (item) => {
     if (!item.cover) item.cover = await artistCover(item.id);
   }));
-  return items.map(({ name, cover, plays }) => {
+  return items.map(({ id, name, cover, plays }) => {
     const item = { name };
+    if (id) item.id = id;
     if (cover) item.cover = cover;
     if (plays > 0) item.plays = plays;
     return item;
@@ -1109,6 +1110,7 @@ export async function statistics({ period } = {}) {
     .map(item => {
       const plays = positive(item.playCount);
       const song = {
+        id: String(item.songId || ""),
         name: item.songName,
         artist: (item.artists || []).map(artist => artist.artistName).filter(Boolean).join(" / "),
         cover: artworkURL(item.picUrl || item.album?.picUrl),
