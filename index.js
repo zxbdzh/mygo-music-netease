@@ -85,6 +85,11 @@ function artworkURL(value) {
     const url = new URL(picture);
     if (url.protocol !== "https:" || !/^p\d+\.music\.126\.net$/.test(url.hostname) ||
         url.port || url.username || url.password) return picture;
+    // 带 imageView/thumbnail 的地址再拼 param 会被服务端拒掉；这些裁图参数
+    // 不是必需的，清掉后只留尺寸模板。
+    if (url.searchParams.has("imageView") || url.searchParams.has("thumbnail")) {
+      url.search = "";
+    }
     // Set just the resize parameter, preserving other query values and the
     // fragment. Audio and external image services keep their original URLs.
     url.searchParams.set("param", "{size}y{size}");
