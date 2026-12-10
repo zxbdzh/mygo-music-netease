@@ -2280,3 +2280,61 @@ test("playlist import takes text typed on the page", async () => {
   assert.equal(url, typed);
   assert.match(page.sections[0].empty, /正在匹配歌曲/);
 });
+
+// 统计协议只交原始数值：分钟换算成毫秒，缺失字段省略，不反解析格式化文案。
+test("statistics exports numeric listening totals per period", async () => {
+  const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const { plugin } = await setup(async (url, init) => {
+    if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
+    if (url.includes("listen/data/realtime/report")) {
+      const { data } = decode(init.body);
+      return response({ code: 200, data: { type: data.type, listenTimeDistributionBlock: {
+        playDuration: 120,
+        durationDetails: data.type === "week"
+          ? [{ period: today, duration: 35 }, { period: "2026-01-02", duration: 5 }]
+          : [{ period: "2026-01-02", duration: 40 }],
+      } } });
+    }
+    if (url.includes("listen/data/today/song/play/rank")) return response({ code: 200, data: { songDTOs: [
+      { songName: "Today Song", playCount: 3, artists: [{ artistName: "A" }], picUrl: "https://p1.music.126.net/t.jpg" },
+    ] } });
+    if (url.includes("listen/data/song/play/rank")) return response({ code: 200, data: { songItems: [
+      { songName: "Month Song", playCount: 7, artists: [{ artistName: "B" }], picUrl: "https://p1.music.126.net/m.jpg" },
+    ] } });
+    if (url.includes("listen/data/year/report")) return response({ code: 200, data: { yearItems: [
+      { year: now.getFullYear(), playNum: 100, playDuration: 3600 },
+    ] } });
+    return response({ code: 200, result: [] });
+  }, session);
+
+  const day = await plugin.statistics({ period: "today" });
+  assert.equal(day.schema, 1);
+  assert.equal(day.totalMs, 35 * 60000);
+  assert.deepEqual(day.daily, [{ date: today, ms: 35 * 60000 }]);
+  assert.equal(day.topSongs[0].name, "Today Song");
+  assert.equal(day.topSongs[0].plays, 3);
+  assert.equal(new URL(day.topSongs[0].cover).searchParams.get("param"), "{size}y{size}");
+
+  const week = await plugin.statistics({ period: "week" });
+  assert.equal(week.totalMs, 120 * 60000);
+  assert.deepEqual(week.daily.map(item => item.ms), [35 * 60000, 5 * 60000]);
+  assert.equal("topSongs" in week, false, "a source without a weekly chart must not invent one");
+
+  const month = await plugin.statistics({ period: "month" });
+  assert.equal(month.totalMs, 120 * 60000);
+  assert.equal(month.topSongs[0].name, "Month Song");
+  assert.equal(month.topSongs[0].plays, 7);
+
+  const year = await plugin.statistics({ period: "year" });
+  assert.equal(year.totalMs, 3600 * 1000);
+  assert.equal(year.plays, 100);
+  assert.deepEqual(year.periods, ["today", "week", "month", "year"]);
+});
+
+// 未登录时统计接口明确要求登录，不能返回空统计冒充成功。
+test("statistics requires a signed-in account", async () => {
+  const { plugin } = await setup(async () => response({ code: 200, result: [] }));
+  await assert.rejects(() => plugin.statistics({ period: "today" }), error => error.code === "signIn");
+});

@@ -1042,6 +1042,85 @@ function listenMonthLabel(period) {
   return Number.isNaN(date.getTime()) ? String(period || "") : `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
+// 统计协议只交原始数值，宿主自绘；不能反解析 browse 里已经格式化好的文案。
+// 各块接口都可能失败，失败的那块就不出现，不能用 0 冒充。
+export async function statistics({ period } = {}) {
+  await requireAccount();
+  const optional = promise => promise.catch(error => {
+    if (error.code === "signIn") throw error;
+    return null;
+  });
+  const stats = { schema: 1, periods: ["today", "week", "month", "year"], period: period || "today" };
+  if (!stats.periods.includes(stats.period)) stats.period = "today";
+  const positive = value => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const topSongs = items => (items || [])
+    .filter(item => item?.songName)
+    .slice(0, 20)
+    .map(item => {
+      const plays = positive(item.playCount);
+      const song = {
+        name: item.songName,
+        artist: (item.artists || []).map(artist => artist.artistName).filter(Boolean).join(" / "),
+        cover: artworkURL(item.picUrl || item.album?.picUrl),
+      };
+      if (plays > 0) song.plays = plays;
+      return song;
+    });
+  if (stats.period === "year") {
+    const year = await optional(eapi(`${LISTEN_API}/year/report`, {}, { keepSession: true }));
+    const items = year?.data?.yearItems || [];
+    const current = items.find(item => Number(item.year) === new Date().getFullYear()) || items.at(-1);
+    if (current) {
+      const seconds = positive(current.playDuration);
+      const plays = positive(current.playNum);
+      if (seconds !== undefined) stats.totalMs = seconds * 1000;
+      if (plays !== undefined) stats.plays = plays;
+    }
+    return stats;
+  }
+  if (stats.period === "today" || stats.period === "week") {
+    const week = await optional(eapi(`${LISTEN_API}/realtime/report`, { type: "week" }, { keepSession: true }));
+    const block = week?.data?.listenTimeDistributionBlock;
+    const days = block?.durationDetails || [];
+    if (stats.period === "today") {
+      const today = days.find(day => day.period === localDateKey());
+      const minutes = positive(today?.duration);
+      if (minutes !== undefined) {
+        stats.totalMs = minutes * 60000;
+        stats.daily = [{ date: today.period, ms: minutes * 60000 }];
+      }
+      const rank = await optional(eapi(`${LISTEN_API}/today/song/play/rank`, {}, { keepSession: true }));
+      const songs = topSongs(rank?.data?.songDTOs);
+      if (songs.length) stats.topSongs = songs;
+    } else {
+      const minutes = positive(block?.playDuration);
+      if (minutes !== undefined) stats.totalMs = minutes * 60000;
+      const daily = days
+        .map(day => ({ date: String(day.period || ""), ms: Math.max(0, positive(day.duration) ?? 0) * 60000 }))
+        .filter(day => day.date);
+      if (daily.length) stats.daily = daily;
+    }
+    return stats;
+  }
+  const [month, rank] = await Promise.all([
+    optional(eapi(`${LISTEN_API}/realtime/report`, { type: "month" }, { keepSession: true })),
+    optional(eapi(`${LISTEN_API}/song/play/rank`, { type: "month" }, { keepSession: true })),
+  ]);
+  const block = month?.data?.listenTimeDistributionBlock;
+  const minutes = positive(block?.playDuration);
+  if (minutes !== undefined) stats.totalMs = minutes * 60000;
+  const daily = (block?.durationDetails || [])
+    .map(day => ({ date: String(day.period || ""), ms: Math.max(0, positive(day.duration) ?? 0) * 60000 }))
+    .filter(day => day.date);
+  if (daily.length) stats.daily = daily;
+  const songs = topSongs(rank?.data?.songItems);
+  if (songs.length) stats.topSongs = songs;
+  return stats;
+}
+
 function listenBars(details, labelOf = listenDayLabel) {
   return (details || []).map(day => {
     const minutes = Number(day.duration) || 0;
