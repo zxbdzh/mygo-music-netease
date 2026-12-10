@@ -1050,29 +1050,43 @@ async function listenTracksWithDetails(items) {
   return (items || []).filter(item => item?.songId).map(item => listenTrack(item, detailOf.get(String(item.songId))));
 }
 
-// 歌手榜从歌曲榜聚合；头像取歌曲详情里歌手的同一张图，缺失就交给宿主画首字。
-function topArtistsFromTracks(tracks, limit = 6) {
+const artistCoverCache = new Map();
+
+// 歌曲详情通常不带歌手头像，按 id 再查一次歌手信息；同一进程内缓存。
+async function artistCover(id) {
+  if (!id) return "";
+  if (artistCoverCache.has(id)) return artistCoverCache.get(id);
+  const detail = await request(`/api/v1/artist/${id}`).catch(() => null);
+  const artist = detail?.artist;
+  const cover = artworkURL(artist?.img1v1Url || artist?.picUrl) || "";
+  artistCoverCache.set(id, cover);
+  return cover;
+}
+
+// 歌手榜从歌曲榜聚合；头像补齐后交给宿主，缺失时仍回退首字。
+async function topArtistsFromTracks(tracks, limit = 6) {
   const grouped = new Map();
   for (const track of tracks) {
     const plays = Number(track.playCount) || 0;
     for (const artist of track.artists || []) {
       const key = artist.id || artist.name;
       if (!key || !artist.name) continue;
-      const entry = grouped.get(key) || { name: artist.name, cover: artist.imageUrl || "", plays: 0 };
+      const entry = grouped.get(key) || { id: artist.id || "", name: artist.name, cover: artist.imageUrl || "", plays: 0 };
       entry.plays += plays;
       if (!entry.cover) entry.cover = artist.imageUrl || "";
       grouped.set(key, entry);
     }
   }
-  return [...grouped.values()]
-    .sort((a, b) => b.plays - a.plays)
-    .slice(0, limit)
-    .map(({ name, cover, plays }) => {
-      const item = { name };
-      if (cover) item.cover = cover;
-      if (plays > 0) item.plays = plays;
-      return item;
-    });
+  const items = [...grouped.values()].sort((a, b) => b.plays - a.plays).slice(0, limit);
+  await Promise.all(items.map(async (item) => {
+    if (!item.cover) item.cover = await artistCover(item.id);
+  }));
+  return items.map(({ name, cover, plays }) => {
+    const item = { name };
+    if (cover) item.cover = cover;
+    if (plays > 0) item.plays = plays;
+    return item;
+  });
 }
 
 // 统计协议只交原始数值，宿主自绘；不能反解析 browse 里已经格式化好的文案。
@@ -1129,7 +1143,7 @@ export async function statistics({ period } = {}) {
       const items = rank?.data?.songDTOs || [];
       const songs = topSongs(items);
       if (songs.length) stats.topSongs = songs;
-      const artists = topArtistsFromTracks(await listenTracksWithDetails(items));
+      const artists = await topArtistsFromTracks(await listenTracksWithDetails(items));
       if (artists.length) stats.topArtists = artists;
     } else {
       const minutes = positive(block?.playDuration);
@@ -1155,7 +1169,7 @@ export async function statistics({ period } = {}) {
   const items = rank?.data?.songItems || [];
   const songs = topSongs(items);
   if (songs.length) stats.topSongs = songs;
-  const artists = topArtistsFromTracks(await listenTracksWithDetails(items));
+  const artists = await topArtistsFromTracks(await listenTracksWithDetails(items));
   if (artists.length) stats.topArtists = artists;
   return stats;
 }
