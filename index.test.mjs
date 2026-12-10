@@ -1881,7 +1881,11 @@ test("private DJ voices play through their remembered direct URL", async () => {
 // 听歌足迹把总时长、今日、周/月分布、排行、年度和最近周报放在一页。
 test("listening footprint maps totals, ranks, years and the latest report", async () => {
   const session = { cookies: { MUSIC_U: "synthetic-session" }, profile: { id: "8", name: "Fixture" } };
-  const detailSong = id => ({ ...song(id), al: { id: 6, name: "Album", picUrl: `https://p1.music.126.net/${id}.jpg` } });
+  const detailSong = id => ({
+    ...song(id),
+    ar: [{ id: 5, name: "Artist", img1v1Url: "https://p1.music.126.net/artist.jpg" }],
+    al: { id: 6, name: "Album", picUrl: `https://p1.music.126.net/${id}.jpg` },
+  });
   const { plugin } = await setup(async (url, init) => {
     if (url.includes("nuser/account/get")) return response({ code: 200, profile: { userId: 8, nickname: "Fixture" } });
     if (url.includes("song/detail")) {
@@ -2297,11 +2301,19 @@ test("statistics exports numeric listening totals per period", async () => {
           : [{ period: "2026-01-02", duration: 40 }],
       } } });
     }
+    if (url.includes("song/detail")) {
+      const { data } = decode(init.body);
+      return response({ code: 200, songs: JSON.parse(data.c).map(item => ({
+        id: item.id, name: "Song",
+        ar: [{ id: 5, name: "Artist", img1v1Url: "https://p1.music.126.net/artist.jpg" }],
+        al: { id: 6, name: "Album" }, dt: 180000,
+      })), privileges: [] });
+    }
     if (url.includes("listen/data/today/song/play/rank")) return response({ code: 200, data: { songDTOs: [
-      { songName: "Today Song", playCount: 3, artists: [{ artistName: "A" }], picUrl: "https://p1.music.126.net/t.jpg" },
+      { songName: "Today Song", songId: 9, playCount: 3, artists: [{ artistName: "A" }], picUrl: "https://p1.music.126.net/t.jpg" },
     ] } });
     if (url.includes("listen/data/song/play/rank")) return response({ code: 200, data: { songItems: [
-      { songName: "Month Song", playCount: 7, artists: [{ artistName: "B" }], picUrl: "https://p1.music.126.net/m.jpg" },
+      { songName: "Month Song", songId: 10, playCount: 7, artists: [{ artistName: "B" }], picUrl: "https://p1.music.126.net/m.jpg" },
     ] } });
     if (url.includes("listen/data/year/report")) return response({ code: 200, data: { yearItems: [
       { year: now.getFullYear(), playNum: 100, playDuration: 3600 },
@@ -2315,6 +2327,9 @@ test("statistics exports numeric listening totals per period", async () => {
   assert.deepEqual(day.daily, [{ date: today, ms: 35 * 60000 }]);
   assert.equal(day.topSongs[0].name, "Today Song");
   assert.equal(day.topSongs[0].plays, 3);
+  assert.equal(day.topArtists[0].name, "Artist");
+  assert.equal(day.topArtists[0].plays, 3);
+  assert.match(day.topArtists[0].cover, /artist\.jpg/);
   assert.equal(new URL(day.topSongs[0].cover).searchParams.get("param"), "{size}y{size}");
 
   const week = await plugin.statistics({ period: "week" });
@@ -2326,6 +2341,8 @@ test("statistics exports numeric listening totals per period", async () => {
   assert.equal(month.totalMs, 120 * 60000);
   assert.equal(month.topSongs[0].name, "Month Song");
   assert.equal(month.topSongs[0].plays, 7);
+  assert.equal(month.topArtists[0].name, "Artist");
+  assert.match(month.topArtists[0].cover, /artist\.jpg/);
 
   const year = await plugin.statistics({ period: "year" });
   assert.equal(year.totalMs, 3600 * 1000);

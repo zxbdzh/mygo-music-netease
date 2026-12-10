@@ -1042,6 +1042,39 @@ function listenMonthLabel(period) {
   return Number.isNaN(date.getTime()) ? String(period || "") : `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
+// 统计只给榜单歌曲的摘要；要补歌手头像时再按 id 取一次歌曲详情。
+async function listenTracksWithDetails(items) {
+  const ids = [...new Set((items || []).map(item => String(item.songId || "")).filter(id => /^\d+$/.test(id)))];
+  const details = ids.length ? await songDetails(ids, [], { keepSession: true }).catch(() => []) : [];
+  const detailOf = new Map(details.map(track => [String(track.id), track]));
+  return (items || []).filter(item => item?.songId).map(item => listenTrack(item, detailOf.get(String(item.songId))));
+}
+
+// 歌手榜从歌曲榜聚合；头像取歌曲详情里歌手的同一张图，缺失就交给宿主画首字。
+function topArtistsFromTracks(tracks, limit = 6) {
+  const grouped = new Map();
+  for (const track of tracks) {
+    const plays = Number(track.playCount) || 0;
+    for (const artist of track.artists || []) {
+      const key = artist.id || artist.name;
+      if (!key || !artist.name) continue;
+      const entry = grouped.get(key) || { name: artist.name, cover: artist.imageUrl || "", plays: 0 };
+      entry.plays += plays;
+      if (!entry.cover) entry.cover = artist.imageUrl || "";
+      grouped.set(key, entry);
+    }
+  }
+  return [...grouped.values()]
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, limit)
+    .map(({ name, cover, plays }) => {
+      const item = { name };
+      if (cover) item.cover = cover;
+      if (plays > 0) item.plays = plays;
+      return item;
+    });
+}
+
 // 统计协议只交原始数值，宿主自绘；不能反解析 browse 里已经格式化好的文案。
 // 各块接口都可能失败，失败的那块就不出现，不能用 0 冒充。
 export async function statistics({ period } = {}) {
@@ -1093,8 +1126,11 @@ export async function statistics({ period } = {}) {
         stats.daily = [{ date: today.period, ms: minutes * 60000 }];
       }
       const rank = await optional(eapi(`${LISTEN_API}/today/song/play/rank`, {}, { keepSession: true }));
-      const songs = topSongs(rank?.data?.songDTOs);
+      const items = rank?.data?.songDTOs || [];
+      const songs = topSongs(items);
       if (songs.length) stats.topSongs = songs;
+      const artists = topArtistsFromTracks(await listenTracksWithDetails(items));
+      if (artists.length) stats.topArtists = artists;
     } else {
       const minutes = positive(block?.playDuration);
       if (minutes !== undefined) stats.totalMs = minutes * 60000;
@@ -1116,8 +1152,11 @@ export async function statistics({ period } = {}) {
     .map(day => ({ date: String(day.period || ""), ms: Math.max(0, positive(day.duration) ?? 0) * 60000 }))
     .filter(day => day.date);
   if (daily.length) stats.daily = daily;
-  const songs = topSongs(rank?.data?.songItems);
+  const items = rank?.data?.songItems || [];
+  const songs = topSongs(items);
   if (songs.length) stats.topSongs = songs;
+  const artists = topArtistsFromTracks(await listenTracksWithDetails(items));
+  if (artists.length) stats.topArtists = artists;
   return stats;
 }
 
