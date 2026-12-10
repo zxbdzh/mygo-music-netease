@@ -79,11 +79,6 @@
       "icon": "chart"
     },
     {
-      "title": "听歌足迹",
-      "page": "listen",
-      "icon": "calendar"
-    },
-    {
       "title": "我收藏的专辑",
       "builtin": "savedAlbums"
     },
