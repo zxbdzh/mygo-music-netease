@@ -791,6 +791,44 @@ test("podcast pagination advances past one duplicate page but rejects a stalled 
   }
 });
 
+// 别处点过喜欢后，重新打开第一页要更新红心，后续翻页仍用同一批 ID。
+test("liked first page refreshes cached hearts and rejects incomplete replies", async () => {
+  let reads = 0;
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("like/get")) {
+      reads++;
+      if (reads === 3) return response({ code: 200 });
+      return response({ code: 200, ids: reads === 1 ? [1] : [2] });
+    }
+    return response({ code: 200, songs: [song(2)] });
+  }, { cookies: { MUSIC_U: "synthetic-session" } });
+  const hearts = () => plugin.isLiked({ ids: ["1", "2"] });
+  assert.deepEqual(await hearts(), { 1: true, 2: false });
+  assert.deepEqual((await plugin.liked({ offset: 0 })).tracks.map(t => t.id), ["2"]);
+  assert.deepEqual(await hearts(), { 1: false, 2: true });
+  await plugin.liked({ offset: 1 });
+  assert.equal(reads, 2);
+  await assert.rejects(plugin.liked({ offset: 0 }), /喜欢/);
+  assert.deepEqual(await hearts(), { 1: false, 2: true });
+});
+
+test("album detail uses the listener's saved state without blocking guest browsing", async () => {
+  for (const saved of [true, false, null]) {
+    let checks = 0;
+    const { plugin } = await setup(async url => {
+      if (url.includes("/album/detail/dynamic")) {
+        checks++;
+        assert.equal(new URL(url).searchParams.get("id"), "6");
+        return response({ code: 200, isSub: saved });
+      }
+      return response({ code: 200, album: { id: 6 } });
+    }, saved === null ? undefined : { cookies: { MUSIC_U: "synthetic-session" } });
+    assert.equal((await plugin.album({ id: "6" })).album.saved, saved === true);
+    assert.equal(checks, saved === null ? 0 : 1);
+  }
+});
+
 // A response started before a successful like/unlike must not restore the old cache.
 test("late liked-list reads cannot overwrite a successful like or unlike", async () => {
   for (const on of [true, false]) {
@@ -1390,6 +1428,7 @@ test("saved albums posts a form and reads the list from either shape", async () 
     }, { cookies: { MUSIC_U: "synthetic-session", __csrf: "fixture-csrf" }, profile: null });
 
     const page = await plugin.savedAlbums({ offset: 30 });
+    assert.equal(page.albums[0].saved, true);
     assert.equal(page.albums.length, 1);
     assert.equal(sent[0].get("offset"), "30");
     assert.equal(sent[0].get("limit"), "30");

@@ -35,6 +35,7 @@ let epoch = 0;
 let profileCheckedAt = 0;
 let likedCache = null;
 let likedRevision = 0;
+let likedRead = 0;
 const pendingStreams = new Map();
 let discoveryCovers = null;
 let heartState = null;
@@ -1871,9 +1872,19 @@ export async function show({ id, offset = 0 }) {
 }
 
 export async function album({ id }) {
+  const activeSession = currentSession();
+  const generation = epoch;
   const data = await request(`/api/v1/album/${idOf(id)}`);
   if (!data.album) throw fail("unavailable", "专辑不可用");
-  return { album: toAlbum(data.album), tracks: (await songDetails((data.songs || []).map((song) => song.id), data.songs || [])).map(toTrack) };
+  // 专辑基本信息没有当前账号的收藏状态，动态信息失败时仍允许浏览曲目。
+  const [songs, state] = await Promise.all([
+    songDetails((data.songs || []).map(song => song.id), data.songs || []),
+    activeSession.cookies.MUSIC_U
+      ? request("/api/album/detail/dynamic", { id }, { session: activeSession, keepSession: true }).catch(() => null)
+      : null,
+  ]);
+  checkAccountSession(activeSession, generation);
+  return { album: { ...toAlbum(data.album), saved: state?.isSub === true }, tracks: songs.map(toTrack) };
 }
 
 async function artistAlbums(id) {
@@ -1910,24 +1921,28 @@ export async function artist({ id }) {
   };
 }
 
-async function likedIDs() {
+async function likedIDs(refresh = false) {
   const activeSession = currentSession();
   const generation = epoch;
   const profile = await requireAccount();
   checkAccountSession(activeSession, generation);
-  if (likedCache && likedCache.uid === profile.id && Date.now() - likedCache.at < 60000) return likedCache.ids;
+  // 第一页代表宿主重新拉取列表；红心批查和后续翻页复用这次快照。
+  if (!refresh && likedCache && likedCache.uid === profile.id && Date.now() - likedCache.at < 30000) return likedCache.ids;
+  const read = ++likedRead;
   const revision = likedRevision;
   const data = await eapi("/api/song/like/get", { uid: profile.id }, { session: activeSession, keepSession: true });
   checkAccountSession(activeSession, generation);
   if (revision !== likedRevision) throw new Error("喜欢状态已更新，请重试");
-  const ids = (data.ids || []).map(String);
-  likedCache = { uid: profile.id, ids, at: Date.now() };
+  if (likedCache?.uid === profile.id && likedCache.read > read) return likedCache.ids;
+  if (!Array.isArray(data.ids)) throw new Error("网易云未返回有效的喜欢列表");
+  const ids = data.ids.map(String);
+  likedCache = { uid: profile.id, ids, read, at: Date.now() };
   return ids;
 }
 
 export async function liked({ offset = 0 }) {
   offset = pageOffset(offset);
-  const ids = await likedIDs();
+  const ids = await likedIDs(offset === 0);
   return { tracks: (await songDetails(ids.slice(offset, offset + PAGE_SIZE))).map(toTrack), more: offset + PAGE_SIZE < ids.length };
 }
 
@@ -2028,6 +2043,7 @@ async function manipulatePlaylistTracks(op, id, trackIds) {
   if (Number(data.code) !== 200) {
     throw new Error(`${op === "add" ? "添加到歌单" : "移出歌单"}未完成（${data.code}），请刷新歌单后重试`);
   }
+  likedRevision++;
   likedCache = null;
 }
 
@@ -2142,7 +2158,7 @@ export async function savedAlbums({ offset = 0 } = {}) {
     throw new Error(`网易云未返回有效的专辑收藏（响应字段：${Object.keys(data).join("、") || "空"}）`);
   }
   const more = data.hasMore ?? data.more ?? data.data?.hasMore;
-  return { albums: albums.map(toAlbum), more: !!more };
+  return { albums: albums.map(item => ({ ...toAlbum(item), saved: true })), more: !!more };
 }
 
 export async function savePlaylist({ id, on }) {
