@@ -1778,7 +1778,13 @@ export async function playlists() {
     });
     checkAccountSession(activeSession, generation);
     const items = data.playlist || [];
-    result.push(...items.map(toPlaylist));
+    for (const item of items) {
+      const pl = toPlaylist(item);
+      if (pl.mine && pl.fixed && likedCache?.uid === profile.id && Date.now() - likedCache.at < 30000) {
+        pl.trackCount = likedCache.ids.length;
+      }
+      result.push(pl);
+    }
     if (!data.more || items.length < 200) return result;
     if (offset >= 1800) throw new Error("账号歌单超过首版支持的 2000 个，暂时无法完整加载");
   }
@@ -1790,6 +1796,8 @@ export async function playlist({ id }) {
   const source = data.playlist;
   const ids = (source.trackIds || source.tracks || []).slice(0, PLAYLIST_LIMIT).map((track) => track.id);
   const result = toPlaylist(source);
+  // 摘要可能落后于 ID 列表。只有预览时，保留平台总数，避免把首屏当整张歌单。
+  result.trackCount = Math.max(result.trackCount, source.trackIds?.length || ids.length);
   result.tracks = (await songDetails(ids, source.tracks || [])).map(toTrack);
   // 相关歌单与相似歌单都是可选区块：接口失败或没有结果时，歌单本身照常显示。
   const firstTrack = result.tracks?.[0]?.id;
@@ -1802,9 +1810,6 @@ export async function playlist({ id }) {
   result.sections = [];
   if (relatedList.length) result.sections.push({ title: "相关歌单", playlists: relatedList });
   if (similarList.length) result.sections.push({ title: "相似歌单", playlists: similarList });
-  if (source.trackCount > PLAYLIST_LIMIT) {
-    result.description += `\n本版本载入前 ${PLAYLIST_LIMIT} 首（歌单共 ${source.trackCount} 首）。`;
-  }
   return result;
 }
 
@@ -1815,6 +1820,10 @@ export async function playlistTracks({ id, offset = 0 }) {
   if (!data.playlist) throw fail("unavailable", "歌单不存在或当前账号无权访问");
   const source = data.playlist;
   const all = (source.trackIds || source.tracks || []).map((track) => track.id);
+  // 仅返回预览时，不能把缺失的下一页报告为空的末页。
+  if (!Array.isArray(source.trackIds) && all.length < source.trackCount) {
+    throw new Error("网易云未返回完整的歌单曲目，请稍后重试");
+  }
   const start = Math.max(0, Math.floor(Number(offset) || 0));
   const ids = all.slice(start, start + PLAYLIST_PAGE_SIZE);
   const tracks = (await songDetails(ids, source.tracks || [])).map(toTrack);
@@ -1943,7 +1952,7 @@ async function likedIDs(refresh = false) {
 export async function liked({ offset = 0 }) {
   offset = pageOffset(offset);
   const ids = await likedIDs(offset === 0);
-  return { tracks: (await songDetails(ids.slice(offset, offset + PAGE_SIZE))).map(toTrack), more: offset + PAGE_SIZE < ids.length };
+  return { tracks: (await songDetails(ids.slice(offset, offset + PAGE_SIZE))).map(toTrack), more: offset + PAGE_SIZE < ids.length, total: ids.length };
 }
 
 export async function isLiked({ ids }) {

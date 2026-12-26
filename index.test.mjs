@@ -153,6 +153,24 @@ test("playlist resolves trackIds beyond the preview and retains their order", as
   assert.deepEqual((await plugin.playlist({ id: "9" })).tracks.map((t) => t.id), ["3", "2", "1"]);
 });
 
+// 平台的摘要可能落后于完整 ID 列表，不能让首屏上限截断后面的搜索。
+test("playlist counts all IDs before slicing the preview and preserves totals without IDs", async () => {
+  const trackIds = Array.from({ length: 1002 }, (_, i) => ({ id: i + 1 }));
+  for (const [fields, total, loaded] of [
+    [{ trackIds, trackCount: 999 }, 1002, 1000],
+    [{ tracks: [song(1)], trackCount: 1200 }, 1200, 1],
+  ]) {
+    const { plugin } = await setup(async (url) => url.includes("/v6/playlist/detail")
+      ? response({ code: 200, playlist: { id: 9, name: "List", description: "Original", ...fields } })
+      : response({ code: 200, songs: [] }));
+    const pl = await plugin.playlist({ id: "9" });
+    assert.equal(pl.trackCount, total);
+    assert.equal(pl.tracks.length, loaded);
+    assert.equal(pl.description, "Original");
+    if (!fields.trackIds) await assert.rejects(plugin.playlistTracks({ id: "9", offset: loaded }), /完整/);
+  }
+});
+
 // 长歌单首屏只载入前一段；宿主按 offset 继续要时，批次从那里接着取。
 test("playlistTracks continues from the offset and says when the list ends", async () => {
   const { plugin } = await setup(async (url, init) => {
@@ -791,6 +809,22 @@ test("podcast pagination advances past one duplicate page but rejects a stalled 
   }
 });
 
+// 已经核实过的喜欢列表只修正自己的固定歌单，不影响收藏的其他人的歌单。
+test("playlist cards use the current listener's liked count only", async () => {
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("like/get")) return response({ code: 200, ids: [1, 2] });
+    if (url.includes("user/playlist")) return response({ code: 200, playlist: [
+      { id: 10, creator: { userId: 8 }, specialType: 5, trackCount: 1 },
+      { id: 11, creator: { userId: 9 }, specialType: 5, trackCount: 4 },
+      { id: 12, creator: { userId: 8 }, trackCount: 3 },
+    ] });
+    throw new Error("unexpected request");
+  }, { cookies: { MUSIC_U: "fixture" } });
+  await plugin.isLiked({ ids: ["1"] });
+  assert.deepEqual((await plugin.playlists()).map(pl => pl.trackCount), [2, 4, 3]);
+});
+
 // 别处点过喜欢后，重新打开第一页要更新红心，后续翻页仍用同一批 ID。
 test("liked first page refreshes cached hearts and rejects incomplete replies", async () => {
   let reads = 0;
@@ -805,7 +839,9 @@ test("liked first page refreshes cached hearts and rejects incomplete replies", 
   }, { cookies: { MUSIC_U: "synthetic-session" } });
   const hearts = () => plugin.isLiked({ ids: ["1", "2"] });
   assert.deepEqual(await hearts(), { 1: true, 2: false });
-  assert.deepEqual((await plugin.liked({ offset: 0 })).tracks.map(t => t.id), ["2"]);
+  const first = await plugin.liked({ offset: 0 });
+  assert.equal(first.total, 1);
+  assert.deepEqual(first.tracks.map(t => t.id), ["2"]);
   assert.deepEqual(await hearts(), { 1: false, 2: true });
   await plugin.liked({ offset: 1 });
   assert.equal(reads, 2);
