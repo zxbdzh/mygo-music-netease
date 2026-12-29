@@ -171,6 +171,75 @@ test("playlist counts all IDs before slicing the preview and preserves totals wi
   }
 });
 
+// 同一轮翻页只取一次 ID 列表；重新打开首屏、换号和成功写入必须重新取。
+test("playlist pages reuse one detail snapshot without logging identities", async t => {
+  const lines = [];
+  t.mock.method(console, "info", line => lines.push(line));
+  let details = 0;
+  const { plugin } = await setup(async url => {
+    if (url.includes("/v6/playlist/detail")) {
+      details++;
+      const id = Number(new URL(url).searchParams.get("id"));
+      return response({ code: 200, playlist: { id, name: "private-title", trackIds: Array.from({ length: 1501 }, (_, i) => ({ id: 8000001 + i })) } });
+    }
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 7 } });
+    return response({ code: 200, songs: [] });
+  }, { cookies: { MUSIC_U: "fixture-only" }, profile: { id: "7" } });
+  const id = "7777777";
+  const first = await plugin.playlist({ id });
+  const next = await plugin.playlistTracks({ id, offset: 1000 });
+  const last = await plugin.playlistTracks({ id, offset: 1500 });
+  assert.deepEqual([first.tracks.length, next.tracks.length, last.tracks.length], [1000, 500, 1]);
+  assert.equal(last.tracks[0].id, "8001501");
+  assert.equal(details, 1);
+  assert.equal(lines.filter(line => line.includes("op=playlist.detail via=network")).length, 1);
+  assert.equal(lines.filter(line => line.includes("op=playlist.detail via=memory")).length, 2);
+  assert.ok(lines.every(line => /^\[collection\] op=[a-z.]+ via=(network|joined|memory) offset=\d+ ok=(true|false) ms=\d+$/.test(line)));
+  assert.doesNotMatch(lines.join(" "), /7777777|8001501|fixture-only|private-title|https?:/);
+  await plugin.playlist({ id });
+  assert.equal(details, 2);
+  await plugin.addToPlaylist({ id, trackIds: ["7"] });
+  await plugin.playlistTracks({ id, offset: 1500 });
+  assert.equal(details, 3);
+  plugin.signOut();
+  await plugin.playlistTracks({ id, offset: 1500 });
+  assert.equal(details, 4);
+});
+
+// 相同偏移的并发读取只合并详情，独立歌单不串用，失败不污染下一轮。
+test("playlist concurrent pages share in-flight detail and retry failed reads", async () => {
+  let requests = 0;
+  const { plugin } = await setup(async url => {
+    if (!url.includes("/v6/playlist/detail")) return response({ code: 200, songs: [] });
+    if (++requests === 1) throw new Error("offline");
+    const id = Number(new URL(url).searchParams.get("id"));
+    return response({ code: 200, playlist: { id, trackIds: [{ id: 1 }, { id }, { id: id + 1 }] } });
+  });
+  const read = id => plugin.playlistTracks({ id, offset: 1 });
+  await assert.rejects(read("17"));
+  const pages = await Promise.all([read("17"), read("17"), read("27")]);
+  assert.deepEqual(pages.map(p => p.tracks[0].id), ["17", "17", "27"]);
+  assert.equal(requests, 3);
+});
+
+// 同时打开喜欢首屏并查询当前歌曲的红心时，共用同一份 ID 响应。
+test("liked concurrent first page and hearts share one read", async () => {
+  let reads = 0;
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("like/get")) {
+      reads++;
+      return response({ code: 200, ids: [1, 2] });
+    }
+    return response({ code: 200, songs: [song(1), song(2)] });
+  }, { cookies: { MUSIC_U: "fixture" } });
+  await plugin.account();
+  const [first, hearts] = await Promise.all([plugin.liked({ offset: 0 }), plugin.isLiked({ ids: ["1"] })]);
+  assert.equal(first.total, 2);
+  assert.equal(hearts["1"], true);
+  assert.equal(reads, 1);
+});
+
 // 长歌单首屏只载入前一段；宿主按 offset 继续要时，批次从那里接着取。
 test("playlistTracks continues from the offset and says when the list ends", async () => {
   const { plugin } = await setup(async (url, init) => {

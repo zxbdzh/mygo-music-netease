@@ -35,7 +35,9 @@ let epoch = 0;
 let profileCheckedAt = 0;
 let likedCache = null;
 let likedRevision = 0;
-let likedRead = 0;
+// 只复用同账号同轮翻页，首屏刷新和写入核对始终走新请求。
+const playlistPages = new Map();
+let pendingLikes = null;
 const pendingStreams = new Map();
 let discoveryCovers = null;
 let heartState = null;
@@ -141,6 +143,7 @@ function clearSession() {
   session = { cookies: {}, profile: null };
   profileCheckedAt = 0;
   likedCache = null;
+  playlistPages.clear();
   pendingStreams.clear();
   heartState = null;
   pendingHeart = null;
@@ -159,6 +162,17 @@ function acceptResponseCookies(response, activeSession) {
   }
 }
 
+// 只输出固定操作名和数值。请求参数、歌曲/歌单 ID、URL、错误正文均不可进入日志。
+const collectionOps = new Map([
+  ["/api/user/playlist", "playlists"], ["/api/v6/playlist/detail", "playlist.detail"],
+  ["/api/song/like/get", "liked.ids"], ["/api/v3/song/detail", "songs.detail"],
+  ["/api/playlist/detail/rcmd/get", "playlist.related"], ["/api/discovery/simiPlaylist", "playlist.similar"],
+]);
+function traceCollection(op, via, offset, started, ok = true) {
+  try {
+    console.info(`[collection] op=${op} via=${via} offset=${pageOffset(offset)} ok=${ok} ms=${Math.max(0, Date.now() - started)}`);
+  } catch { /* 日志不可影响播放和收藏。 */ }
+}
 async function request(path, params = {}, options = {}) {
   const activeSession = options.session || currentSession();
   const startedEpoch = epoch;
@@ -202,6 +216,7 @@ async function request(path, params = {}, options = {}) {
   const timer = setTimeout(() => controller.abort(), 12000);
   init.signal = controller.signal;
   let response, body;
+  const op = collectionOps.get(path), started = Date.now();
   try {
     response = await fetch(url, init);
     if (!response.ok) throw new Error(`网易云请求失败（HTTP ${response.status}）`);
@@ -214,6 +229,8 @@ async function request(path, params = {}, options = {}) {
     throw new Error("无法读取网易云音乐，请检查网络及系统代理后重试");
   } finally {
     clearTimeout(timer);
+    if (op) traceCollection(op, "network", options.traceOffset ?? params.offset, started,
+      !!response?.ok && (options.codes || [200]).includes(Number(body?.code)));
   }
   if (startedEpoch !== epoch) throw new Error("账号状态已改变，请重试");
   if (!body || typeof body !== "object") throw new Error("网易云返回了无效数据");
@@ -343,8 +360,9 @@ async function songDetails(ids, originals = [], options = {}) {
   for (let offset = 0; offset < ids.length; offset += 400) {
     batches.push(ids.slice(offset, offset + 400));
   }
-  const results = await Promise.all(batches.map(async (batch) => {
-    const data = await eapi("/api/v3/song/detail", { c: JSON.stringify(batch.map((id) => ({ id: Number(idOf(id)) }))) }, options);
+  const results = await Promise.all(batches.map(async (batch, index) => {
+    const data = await eapi("/api/v3/song/detail", { c: JSON.stringify(batch.map((id) => ({ id: Number(idOf(id)) }))) },
+      { ...options, traceOffset: (options.traceOffset || 0) + index * 400 });
     const privileges = new Map((data.privileges || []).map((p) => [String(p.id), p]));
     return (data.songs || []).map((song) => ({ ...song, privilege: privileges.get(String(song.id)) || song.privilege }));
   }));
@@ -374,6 +392,10 @@ export async function account() {
     // previous account's profile or sign-out to that newly accepted session.
     if (activeSession !== session) throw new Error("账号状态已改变，请重试");
     if (!profile) { clearSession(); return null; }
+    if (activeSession.profile?.id !== profile.id) {
+      playlistPages.clear();
+      likedCache = null;
+    }
     activeSession.profile = profile;
     profileCheckedAt = Date.now();
     persistSession();
@@ -420,6 +442,7 @@ export async function signIn() {
       pendingHeart = null;
       profileCheckedAt = Date.now();
       likedCache = null;
+      playlistPages.clear();
       persistSession();
       host.signInPrompt({ text: "登录成功" });
       return pending.profile;
@@ -1790,10 +1813,42 @@ export async function playlists() {
   }
 }
 
+// 一个插件实例内最多保存 8 份短期详情。只有续页复用已完成的快照，显式首屏仍刷新。
+async function readPlaylistDetail(id, offset = 0) {
+  const pid = idOf(id), active = currentSession(), generation = epoch;
+  const uid = active.profile?.id, started = Date.now();
+  let entry = playlistPages.get(pid);
+  const same = entry && entry.active === active && entry.uid === uid && entry.generation === generation;
+  if (same && (entry.pending || (offset > 0 && started - entry.at < 120000))) {
+    const via = entry.pending ? "joined" : "memory";
+    const source = await entry.promise;
+    checkAccountSession(active, generation);
+    traceCollection("playlist.detail", via, offset, started);
+    return source;
+  }
+  entry = { active, uid, generation, pending: true };
+  playlistPages.delete(pid);
+  playlistPages.set(pid, entry);
+  if (playlistPages.size > 8) playlistPages.delete(playlistPages.keys().next().value);
+  entry.promise = request("/api/v6/playlist/detail", { id: pid, n: PLAYLIST_LIMIT }, { traceOffset: offset }).then(data => {
+    checkAccountSession(active, generation);
+    const source = data.playlist;
+    if (!source || String(source.id) !== pid) throw fail("unavailable", "歌单不存在或当前账号无权访问");
+    entry.at = Date.now();
+    entry.pending = false;
+    if (!Array.isArray(source.trackIds) || source.trackIds.length < source.trackCount) {
+      if (playlistPages.get(pid) === entry) playlistPages.delete(pid);
+    }
+    return source;
+  }).catch(error => {
+    if (playlistPages.get(pid) === entry) playlistPages.delete(pid);
+    throw error;
+  });
+  return entry.promise;
+}
+
 export async function playlist({ id }) {
-  const data = await request("/api/v6/playlist/detail", { id: idOf(id), n: PLAYLIST_LIMIT });
-  if (!data.playlist) throw fail("unavailable", "歌单不存在或当前账号无权访问");
-  const source = data.playlist;
+  const source = await readPlaylistDetail(id);
   const ids = (source.trackIds || source.tracks || []).slice(0, PLAYLIST_LIMIT).map((track) => track.id);
   const result = toPlaylist(source);
   // 摘要可能落后于 ID 列表。只有预览时，保留平台总数，避免把首屏当整张歌单。
@@ -1816,17 +1871,15 @@ export async function playlist({ id }) {
 // 歌单超过首屏上限时，宿主在歌单内搜不到歌可以按需取下一批。detail 的
 // GET 会一次给出全部 trackIds，所以这里只需切片，不必另找分页接口。
 export async function playlistTracks({ id, offset = 0 }) {
-  const data = await request("/api/v6/playlist/detail", { id: idOf(id), n: PLAYLIST_LIMIT });
-  if (!data.playlist) throw fail("unavailable", "歌单不存在或当前账号无权访问");
-  const source = data.playlist;
+  const start = pageOffset(Number(offset));
+  const source = await readPlaylistDetail(id, start);
   const all = (source.trackIds || source.tracks || []).map((track) => track.id);
   // 仅返回预览时，不能把缺失的下一页报告为空的末页。
   if (!Array.isArray(source.trackIds) && all.length < source.trackCount) {
     throw new Error("网易云未返回完整的歌单曲目，请稍后重试");
   }
-  const start = Math.max(0, Math.floor(Number(offset) || 0));
   const ids = all.slice(start, start + PLAYLIST_PAGE_SIZE);
-  const tracks = (await songDetails(ids, source.tracks || [])).map(toTrack);
+  const tracks = (await songDetails(ids, source.tracks || [], { traceOffset: start })).map(toTrack);
   return { tracks, more: start + ids.length < all.length };
 }
 
@@ -1930,29 +1983,48 @@ export async function artist({ id }) {
   };
 }
 
-async function likedIDs(refresh = false) {
+async function likedIDs(refresh = false, offset = 0) {
   const activeSession = currentSession();
   const generation = epoch;
   const profile = await requireAccount();
   checkAccountSession(activeSession, generation);
   // 第一页代表宿主重新拉取列表；红心批查和后续翻页复用这次快照。
-  if (!refresh && likedCache && likedCache.uid === profile.id && Date.now() - likedCache.at < 30000) return likedCache.ids;
-  const read = ++likedRead;
-  const revision = likedRevision;
-  const data = await eapi("/api/song/like/get", { uid: profile.id }, { session: activeSession, keepSession: true });
-  checkAccountSession(activeSession, generation);
-  if (revision !== likedRevision) throw new Error("喜欢状态已更新，请重试");
-  if (likedCache?.uid === profile.id && likedCache.read > read) return likedCache.ids;
-  if (!Array.isArray(data.ids)) throw new Error("网易云未返回有效的喜欢列表");
-  const ids = data.ids.map(String);
-  likedCache = { uid: profile.id, ids, read, at: Date.now() };
-  return ids;
+  const started = Date.now(), revision = likedRevision;
+  if (pendingLikes?.generation === generation && pendingLikes.uid === profile.id && pendingLikes.revision === revision) {
+    const ids = await pendingLikes.promise;
+    checkAccountSession(activeSession, generation);
+    if (revision !== likedRevision) throw new Error("喜欢状态已更新，请重试");
+    traceCollection("liked.ids", "joined", offset, started);
+    return ids;
+  }
+  if (!refresh && likedCache?.uid === profile.id && started - likedCache.at < 30000) {
+    // 长列表连续翻页时维持同一份 ID 顺序，红心查询不能无限延长缓存。
+    if (offset > 0) likedCache.at = started;
+    traceCollection("liked.ids", "memory", offset, started);
+    return likedCache.ids;
+  }
+  const entry = { generation, uid: profile.id, revision };
+  entry.promise = eapi("/api/song/like/get", { uid: profile.id }, { session: activeSession, keepSession: true, traceOffset: offset }).then(data => {
+    checkAccountSession(activeSession, generation);
+    if (revision !== likedRevision) throw new Error("喜欢状态已更新，请重试");
+    if (!Array.isArray(data.ids)) throw new Error("网易云未返回有效的喜欢列表");
+    const ids = data.ids.map(String);
+    if (pendingLikes === entry) likedCache = { uid: profile.id, ids, at: Date.now() };
+    return ids;
+  });
+  pendingLikes = entry;
+  try {
+    return await entry.promise;
+  } finally {
+    if (pendingLikes === entry) pendingLikes = null;
+  }
 }
 
 export async function liked({ offset = 0 }) {
   offset = pageOffset(offset);
-  const ids = await likedIDs(offset === 0);
-  return { tracks: (await songDetails(ids.slice(offset, offset + PAGE_SIZE))).map(toTrack), more: offset + PAGE_SIZE < ids.length, total: ids.length };
+  const ids = await likedIDs(offset === 0, offset);
+  const tracks = await songDetails(ids.slice(offset, offset + PAGE_SIZE), [], { traceOffset: offset });
+  return { tracks: tracks.map(toTrack), more: offset + PAGE_SIZE < ids.length, total: ids.length };
 }
 
 export async function isLiked({ ids }) {
@@ -1982,6 +2054,7 @@ export async function like({ id, on }) {
   });
   checkAccountSession(activeSession, generation);
   likedRevision++;
+  playlistPages.clear();
   likedCache = null;
 }
 
@@ -2036,6 +2109,7 @@ async function manipulatePlaylistTracks(op, id, trackIds) {
   const generation = epoch;
   await requireAccount();
   checkAccountSession(activeSession, generation);
+  playlistPages.delete(pid);
   let data = await submitPlaylistTracks(op, pid, ids, activeSession, generation);
   if (op === "add" && Number(data.code) === 502) {
     // A duplicate rejects the whole batch. Only retry songs proved absent;
@@ -2053,6 +2127,7 @@ async function manipulatePlaylistTracks(op, id, trackIds) {
     throw new Error(`${op === "add" ? "添加到歌单" : "移出歌单"}未完成（${data.code}），请刷新歌单后重试`);
   }
   likedRevision++;
+  playlistPages.delete(pid);
   likedCache = null;
 }
 
@@ -2108,6 +2183,7 @@ export async function deletePlaylist({ id }) {
   const { activeSession, generation } = await startWrite();
   const form = new URLSearchParams({ ids: `[${pid}]` });
   await writeForm("/api/playlist/remove", form, activeSession, generation);
+  playlistPages.delete(pid);
 }
 
 export async function movePlaylistTrack({ id, from, to }) {
@@ -2126,6 +2202,7 @@ export async function movePlaylistTrack({ id, from, to }) {
   ids.splice(toIndex, 0, moved);
   const form = new URLSearchParams({ op: "update", pid, trackIds: JSON.stringify(ids.map(Number)) });
   await writeForm("/api/playlist/manipulate/tracks", form, activeSession, generation);
+  playlistPages.delete(pid);
 }
 
 // 收藏、关注与订阅各自使用不同的字段名，不能互相套用。
