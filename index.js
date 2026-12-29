@@ -34,6 +34,7 @@ let session = null;
 let epoch = 0;
 let profileCheckedAt = 0;
 let likedCache = null;
+let likedPlaylistID = null;
 let likedRevision = 0;
 // 只复用同账号同轮翻页，首屏刷新和写入核对始终走新请求。
 const playlistPages = new Map();
@@ -143,6 +144,7 @@ function clearSession() {
   session = { cookies: {}, profile: null };
   profileCheckedAt = 0;
   likedCache = null;
+  likedPlaylistID = null;
   playlistPages.clear();
   pendingStreams.clear();
   heartState = null;
@@ -292,6 +294,11 @@ function toTrack(track) {
   };
 }
 
+// 曲目时间或版本能发现数量不变的换歌和重排，只有封面、歌单名变化不触发重查。
+function orderRevision(playlist) {
+  return [playlist.trackUpdateTime, playlist.trackNumberUpdateTime, playlist.trackVersion]
+    .map(value => Number.isSafeInteger(value) && value > 0 ? String(value) : "").join(":").replace(/^::$/, "");
+}
 function toPlaylist(playlist) {
   return {
     id: String(playlist.id), name: playlist.name || "",
@@ -299,6 +306,7 @@ function toPlaylist(playlist) {
     description: playlist.description || "", owner: playlist.creator?.nickname || "",
     trackCount: playlist.trackCount || 0, saved: !!playlist.subscribed,
     fixed: Number(playlist.specialType) === 5,
+    orderRevision: orderRevision(playlist),
     mine: !!session?.profile && String(playlist.creator?.userId) === session.profile.id,
   };
 }
@@ -395,6 +403,7 @@ export async function account() {
     if (activeSession.profile?.id !== profile.id) {
       playlistPages.clear();
       likedCache = null;
+      likedPlaylistID = null;
     }
     activeSession.profile = profile;
     profileCheckedAt = Date.now();
@@ -442,6 +451,7 @@ export async function signIn() {
       pendingHeart = null;
       profileCheckedAt = Date.now();
       likedCache = null;
+      likedPlaylistID = null;
       playlistPages.clear();
       persistSession();
       host.signInPrompt({ text: "登录成功" });
@@ -1808,7 +1818,10 @@ export async function playlists() {
       }
       result.push(pl);
     }
-    if (!data.more || items.length < 200) return result;
+    if (!data.more || items.length < 200) {
+      likedPlaylistID = result.find(pl => pl.mine && pl.fixed)?.id || null;
+      return result;
+    }
     if (offset >= 1800) throw new Error("账号歌单超过首版支持的 2000 个，暂时无法完整加载");
   }
 }
@@ -1847,6 +1860,31 @@ async function readPlaylistDetail(id, offset = 0) {
   return entry.promise;
 }
 
+// 歌单详情中的 trackIds 才是云端显示顺序。只取本机没有的曲目资料，不把已缓存曲目重新拉一遍。
+function orderedIDs(source) {
+  if (!Array.isArray(source.trackIds) || source.trackIds.length < source.trackCount) {
+    throw new Error("网易云未返回完整歌单顺序，请稍后刷新");
+  }
+  const ids = source.trackIds.map(track => idOf(track.id));
+  if (new Set(ids).size !== ids.length) throw new Error("歌单顺序包含重复歌曲，请稍后刷新");
+  return ids;
+}
+
+export async function playlistOrder({ id, known = [], liked = false }) {
+  const active = currentSession(), generation = epoch;
+  const profile = await requireAccount();
+  checkAccountSession(active, generation);
+  const source = await readPlaylistDetail(id);
+  const pl = toPlaylist(source);
+  if (liked && (!pl.mine || !pl.fixed)) throw new Error("无法确认当前账号的喜欢歌单");
+  const ids = orderedIDs(source);
+  const cached = new Set(known);
+  const missing = ids.filter(key => !cached.has(key));
+  const tracks = (await songDetails(missing, source.tracks || [])).map(toTrack);
+  checkAccountSession(active, generation);
+  if (active.profile?.id !== profile.id) throw new Error("账号状态已改变，请重试");
+  return { ids, tracks, revision: pl.orderRevision };
+}
 export async function playlist({ id }) {
   const source = await readPlaylistDetail(id);
   const ids = (source.trackIds || source.tracks || []).slice(0, PLAYLIST_LIMIT).map((track) => track.id);
@@ -2022,7 +2060,16 @@ async function likedIDs(refresh = false, offset = 0) {
 
 export async function liked({ offset = 0 }) {
   offset = pageOffset(offset);
-  const ids = await likedIDs(offset === 0, offset);
+  // 已识别本人固定歌单时按歌单顺序分页，不能用红心集合的返回顺序替代。
+  let ids;
+  if (likedPlaylistID) {
+    const source = await readPlaylistDetail(likedPlaylistID, offset);
+    const pl = toPlaylist(source);
+    if (!pl.mine || !pl.fixed) throw new Error("无法确认当前账号的喜欢歌单");
+    ids = orderedIDs(source);
+  } else {
+    ids = await likedIDs(offset === 0, offset);
+  }
   const tracks = await songDetails(ids.slice(offset, offset + PAGE_SIZE), [], { traceOffset: offset });
   return { tracks: tracks.map(toTrack), more: offset + PAGE_SIZE < ids.length, total: ids.length };
 }

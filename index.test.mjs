@@ -171,6 +171,40 @@ test("playlist counts all IDs before slicing the preview and preserves totals wi
   }
 });
 
+// 喜欢接口返回的是集合；固定歌单的 trackIds 才是用户看到的顺序。
+test("playlist order follows cloud IDs and fetches only missing metadata", async () => {
+  let order = [3, 1, 2];
+  const batches = [];
+  const { plugin } = await setup(async (url, init) => {
+    const pl = { id: 21, creator: { userId: 8 }, specialType: 5, trackUpdateTime: 1234, trackCount: 3 };
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("user/playlist")) return response({ code: 200, playlist: [pl] });
+    if (url.includes("/v6/playlist/detail")) return response({ code: 200, playlist: { ...pl, trackIds: order.map(id => ({ id })) } });
+    if (url.includes("/song/detail")) {
+      const ids = JSON.parse(decode(init.body).data.c).map(item => item.id);
+      batches.push(ids);
+      return response({ code: 200, songs: ids.map(song).reverse() });
+    }
+    throw new Error("unexpected request");
+  }, { cookies: { MUSIC_U: "fixture" } });
+  const [fixed] = await plugin.playlists();
+  assert.ok(fixed.orderRevision);
+  assert.deepEqual((await plugin.liked({})).tracks.map(tr => tr.id), ["3", "1", "2"]);
+  const known = ["1", "2", "3"];
+  order = [2, 3, 1];
+  const sorted = await plugin.playlistOrder({ id: "21", known, liked: true });
+  assert.deepEqual(sorted.ids, ["2", "3", "1"]);
+  assert.deepEqual(sorted.tracks, []);
+  order = [4, 1, 3];
+  const replaced = await plugin.playlistOrder({ id: "21", known });
+  assert.deepEqual(replaced.ids, ["4", "1", "3"]);
+  assert.deepEqual(replaced.tracks.map(tr => tr.id), ["4"]);
+  assert.deepEqual(batches, [[3, 1, 2], [4]]);
+  for (order of [[1, 2], [1, 1, 2]]) {
+    await assert.rejects(plugin.playlistOrder({ id: "21", known }));
+  }
+});
+
 // 同一轮翻页只取一次 ID 列表；重新打开首屏、换号和成功写入必须重新取。
 test("playlist pages reuse one detail snapshot without logging identities", async t => {
   const lines = [];
