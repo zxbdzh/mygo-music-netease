@@ -2100,9 +2100,18 @@ export async function like({ id, on }) {
     session: activeSession, keepSession: true,
   });
   checkAccountSession(activeSession, generation);
-  likedRevision++;
-  playlistPages.clear();
-  likedCache = null;
+  invalidatePlaylistTracks(likedPlaylistID);
+}
+
+// 已知本人喜欢歌单时，普通歌单写入不影响红心缓存或在途查询。
+// 未识别时保守刷新红心；直接点红心又不知道目标歌单时才清空全部分页。
+function invalidatePlaylistTracks(pid) {
+  if (pid) playlistPages.delete(pid);
+  else playlistPages.clear();
+  if (!likedPlaylistID || pid === likedPlaylistID) {
+    likedRevision++;
+    likedCache = null;
+  }
 }
 
 function checkAccountSession(activeSession, generation) {
@@ -2173,9 +2182,7 @@ async function manipulatePlaylistTracks(op, id, trackIds) {
   if (Number(data.code) !== 200) {
     throw new Error(`${op === "add" ? "添加到歌单" : "移出歌单"}未完成（${data.code}），请刷新歌单后重试`);
   }
-  likedRevision++;
-  playlistPages.delete(pid);
-  likedCache = null;
+  invalidatePlaylistTracks(pid);
 }
 
 export async function addToPlaylist({ id, trackIds }) {

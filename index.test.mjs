@@ -928,6 +928,86 @@ test("playlist cards use the current listener's liked count only", async () => {
   assert.deepEqual((await plugin.playlists()).map(pl => pl.trackCount), [2, 4, 3]);
 });
 
+// 增删普通歌单不能清掉红心或打断在途批查；直接编辑本人喜欢歌单仍须刷新。
+test("playlist edits invalidate hearts only for the listener's liked playlist", async () => {
+  let reads = 0, release, started;
+  const ready = new Promise(resolve => { started = resolve; });
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("user/playlist")) return response({ code: 200, playlist: [
+      { id: 10, creator: { userId: 8 }, specialType: 5 },
+      { id: 12, creator: { userId: 8 } },
+    ] });
+    if (url.includes("playlist/manipulate/tracks")) return response({ code: 200 });
+    if (url.includes("like/get")) {
+      reads++;
+      if (reads === 1) {
+        started();
+        return new Promise(resolve => { release = () => resolve(response({ code: 200, ids: [1] })); });
+      }
+      return response({ code: 200, ids: [] });
+    }
+    throw new Error("unexpected request");
+  }, { cookies: { MUSIC_U: "fixture" } });
+  await plugin.playlists();
+  const hearts = () => plugin.isLiked({ ids: ["1"] });
+  const pending = hearts();
+  await ready;
+  await plugin.addToPlaylist({ id: "12", trackIds: ["1"] });
+  release();
+  assert.deepEqual(await pending, { "1": true });
+  await plugin.removeFromPlaylist({ id: "12", trackIds: ["1"] });
+  assert.deepEqual(await hearts(), { "1": true });
+  assert.equal(reads, 1);
+  await plugin.removeFromPlaylist({ id: "10", trackIds: ["1"] });
+  assert.deepEqual(await hearts(), { "1": false });
+  assert.equal(reads, 2);
+});
+
+// 还没取回歌单列表时，写入的可能正是本人喜欢歌单，不能继续显示旧红心。
+test("playlist writes before identifying the liked playlist recheck hearts", async () => {
+  let ids = [];
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("like/get")) return response({ code: 200, ids });
+    if (url.includes("playlist/manipulate/tracks")) {
+      ids = [1];
+      return response({ code: 200 });
+    }
+    throw new Error("unexpected request");
+  }, { cookies: { MUSIC_U: "fixture" } });
+  const hearts = () => plugin.isLiked({ ids: ["1"] });
+  assert.deepEqual(await hearts(), { "1": false });
+  await plugin.addToPlaylist({ id: "10", trackIds: ["1"] });
+  assert.deepEqual(await hearts(), { "1": true });
+});
+
+// 点红心只改变喜欢歌单，不能让其他歌单翻页时再拉一次详情。
+test("like keeps ordinary playlist pages and refreshes the liked playlist", async () => {
+  const details = [];
+  const { plugin } = await setup(async url => {
+    if (url.includes("account/get")) return response({ code: 200, profile: { userId: 8 } });
+    if (url.includes("user/playlist")) return response({ code: 200, playlist: [
+      { id: 10, creator: { userId: 8 }, specialType: 5 },
+    ] });
+    if (url.includes("radio/like")) return response({ code: 200 });
+    if (url.includes("v6/playlist/detail")) {
+      const id = new URL(url).searchParams.get("id");
+      details.push(id);
+      return response({ code: 200, playlist: { id, trackIds: [{ id: 1 }] } });
+    }
+    throw new Error("unexpected request");
+  }, { cookies: { MUSIC_U: "fixture" } });
+  await plugin.playlists();
+  const next = id => plugin.playlistTracks({ id, offset: 1 });
+  await next("12");
+  await next("10");
+  await plugin.like({ id: "1", on: true });
+  await next("12");
+  await next("10");
+  assert.deepEqual(details, ["12", "10", "10"]);
+});
+
 // 别处点过喜欢后，重新打开第一页要更新红心，后续翻页仍用同一批 ID。
 test("liked first page refreshes cached hearts and rejects incomplete replies", async () => {
   let reads = 0;
